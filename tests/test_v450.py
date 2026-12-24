@@ -338,6 +338,7 @@ class MainWindowTests(RepoTestCase):
         self.window = ui.MainWindow()
         self.addCleanup(self._destroy_window)
         self.table = self.window.tables["submitted"]
+        # Select with setCurrentCell: from right to left, selectRow does nothing in a table that was never shown.
 
     def _destroy_window(self) -> None:
         # Destroy it now: windows left to interpreter shutdown outlive QApplication and crash.
@@ -362,13 +363,13 @@ class MainWindowTests(RepoTestCase):
         self.assertEqual(self.codes(), ["1", "2", "10"])
 
     def test_refresh_keeps_selection(self) -> None:
-        self.table.selectRow(1)
+        self.table.setCurrentCell(1, 0)
         before = self.table.current_row_context().item_id
         self.window.refresh_all()
         self.assertEqual(self.table.current_row_context().item_id, before)
 
     def test_delete_asks_first_and_saves_a_backup(self) -> None:
-        self.window.tables["all_articles"].selectRow(0)
+        self.window.tables["all_articles"].setCurrentCell(0, 0)
         box = FakeMessageBox(QMessageBox.StandardButton.No)
         with patch.object(ui, "QMessageBox", box):
             self.window.delete_selected("all_articles")
@@ -380,7 +381,7 @@ class MainWindowTests(RepoTestCase):
         self.assertEqual(len(list((self.folder / "Backups").glob("Oudex_Flow_Before_Delete_*.db"))), 1)
 
     def test_nothing_is_deleted_when_the_backup_fails(self) -> None:
-        self.window.tables["all_articles"].selectRow(0)
+        self.window.tables["all_articles"].setCurrentCell(0, 0)
         box, failure = FakeMessageBox(), OSError("disk full")
 
         def fail(*_args) -> None:
@@ -407,7 +408,7 @@ class MainWindowTests(RepoTestCase):
 
         self.window.tabs_widget.setCurrentIndex(TAB_ORDER.index("submitted"))
         self.assertEqual(enabled(), set())
-        self.table.selectRow(0)
+        self.table.setCurrentCell(0, 0)
         self.assertEqual(enabled(), {"process", "edit", "delete"})
         self.assertIn("(3)", self.window.tabs_widget.tabText(TAB_ORDER.index("submitted")))
 
