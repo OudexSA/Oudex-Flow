@@ -1,0 +1,30 @@
+# Changelog
+
+## 4.5.0 — 2026-12-24
+
+### Interface
+
+- New icon, and a toolbar with icons. The actions of the selected row (create, process, order, logistics, edit, delete) are now buttons, and no longer only in the menu of the right mouse button.
+- Illustrated user guide in Arabic, French and English: button *Guide*, or `F1`.
+- Click a column title to sort. Search with several words, in any order, with or without accents.
+- Late containers are shown in red, with the days of delay, and files without an answer show how long they have been waiting.
+- The tabs show their number of rows, and the program can be used on a screen of 1366 pixels.
+- Shortcuts: `Ctrl+F`, `Ctrl+E`, `F5`, `Enter`, `Delete`.
+- Corrected: dates were shown in reverse order in the Arabic windows.
+
+### Safety of the data
+
+- A backup every day, and one before each deletion, restore or reset. Nothing is deleted when the backup cannot be written.
+- A file that is not an Oudex Flow database is refused before it replaces the data.
+- An import from Excel that fails adds nothing.
+- Errors are written in `oudex_flow.log`, which the menu *Help* opens.
+
+### Updates
+
+- The program also finds new versions in the releases of GitHub. An installer from there is used only when its SHA-256 is the one given by GitHub.
+- The installer keeps the previous program and puts it back when the installation fails.
+- The public edition holds no private address, and sends nothing.
+
+### Sources
+
+- First public version, under the GNU GPL version 3.

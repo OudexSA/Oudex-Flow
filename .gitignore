@@ -1,0 +1,41 @@
+# Private: real addresses, tokens and identifiers (manifest.private.json...)
+*.private.*
+
+# Private: data, and files of the owner
+/Archives/
+/Documents/
+*.db
+*.db-*
+*.sqlite
+*.tmpack
+*.xlsx
+*.docx
+
+# Python
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.venv/
+venv/
+
+# Results of the builds
+/build/
+/dist/
+/installer_out/
+/Output/
+/release/
+*.spec
+
+# Local state
+*.log
+telemetry_state.json
+telemetry_settings.json
+update_state.json
+
+# OS / editors
+$RECYCLE.BIN/
+System Volume Information/
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

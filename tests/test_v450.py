@@ -1,0 +1,457 @@
+"""Regression tests for the 4.5.0 data-safety, workflow and interface changes."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import shiboken6
+from docx import Document
+from openpyxl import Workbook, load_workbook
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from oudex_dossierflow import backups, drive_update, ui
+from oudex_dossierflow.constants import TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
+from oudex_dossierflow.database import DashboardRow, DossierFlowRepository
+from oudex_dossierflow.exporters import export_to_excel, export_to_word
+from oudex_dossierflow.i18n import AR_STRINGS, EN_STRINGS, FR_STRINGS, Translator
+
+
+class FakeMessageBox:
+    """Stands for QMessageBox: mocks placed on the Qt class itself crash PySide."""
+
+    StandardButton = QMessageBox.StandardButton
+
+    def __init__(self, answer: QMessageBox.StandardButton = QMessageBox.StandardButton.Yes) -> None:
+        self.answer = answer
+        self.shown: list[tuple[str, str]] = []
+
+    def _show(self, kind: str, message: str) -> None:
+        self.shown.append((kind, message))
+
+    def question(self, _parent, _title, message, *_buttons):
+        self._show("question", message)
+        return self.answer
+
+    def warning(self, _parent, _title, message, *_buttons) -> None:
+        self._show("warning", message)
+
+    def information(self, _parent, _title, message, *_buttons) -> None:
+        self._show("information", message)
+
+
+class RepoTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.db_path = str(self.folder / "test.db")
+        self.repo = DossierFlowRepository(self.db_path)
+        self.addCleanup(lambda: self.repo.close())
+        self.translator = Translator("fr")
+
+    def fiche(self, code: str, fn: str, stage: int = 1, sent: str | None = "2026-01-01") -> int:
+        ref_id = self.repo.save_ref(code, f"Article {code}")
+        fiche_id = self.repo.create_fiche(fn, ref_id, f"Article {code}", "01", sent, "B")
+        if stage >= 3:
+            self.repo.save_status_update(fiche_id, "01", "approved_a", "2026-01-05", "", "2026-01-06", False)
+        return fiche_id
+
+    def ship(self, fiche_id: int, container: str, eta: str | None, port: str | None = None, site: str | None = None, carrier: str = "MSC") -> int:
+        return self.repo.save_shipment(fiche_id, None, container, carrier, "2026-01-10", eta, port, site, "")
+
+
+class DataSafetyTests(RepoTestCase):
+    def test_restoring_an_invalid_file_keeps_current_data(self) -> None:
+        self.repo.save_ref("1", "Kept")
+        text = self.folder / "bad.db"
+        text.write_text("not a database" * 50)
+        foreign = self.folder / "foreign.db"
+        conn = sqlite3.connect(foreign)
+        conn.execute("CREATE TABLE other (id INTEGER)")
+        conn.commit()
+        conn.close()
+        for source in (text, foreign):
+            with self.assertRaisesRegex(ValueError, "invalid_database"):
+                self.repo.restore_database(str(source))
+            self.assertEqual(len(self.repo.fetch_available_refs()), 1)
+        self.assertEqual({p.name for p in self.folder.iterdir()}, {"test.db", "bad.db", "foreign.db"})
+
+    def test_failed_reopen_rolls_back_to_previous_database(self) -> None:
+        self.repo.save_ref("1", "Kept")
+        source = self.folder / "copy.db"
+        self.repo.backup_database(str(source))
+        self.repo.save_ref("2", "Also kept")
+        original, calls = self.repo.connect, []
+
+        def connect_failing_once() -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("boom")
+            original()
+
+        with patch.object(self.repo, "connect", connect_failing_once), self.assertRaises(sqlite3.OperationalError):
+            self.repo.restore_database(str(source))
+        self.assertEqual(len(self.repo.fetch_available_refs()), 2)
+
+    def test_backup_and_restore_round_trip(self) -> None:
+        self.repo.save_ref("1", "First")
+        target = self.folder / "backup.db"
+        self.repo.backup_database(str(target))
+        self.repo.reset_all_data()
+        self.repo.restore_database(str(target))
+        self.assertEqual([row["code_ref"] for row in self.repo.fetch_available_refs()], ["1"])
+        with self.assertRaisesRegex(ValueError, "backup_same_file"):
+            self.repo.backup_database(self.db_path)
+
+    def test_daily_backup_runs_once_and_prunes_only_its_own_files(self) -> None:
+        folder = backups.backup_dir(self.db_path)
+        manual = folder / "Oudex_Flow_Backup_Before_Update_2020-01-01_00-00-00.db"
+        manual.write_bytes(b"x")
+        for day in range(1, 32):
+            (folder / f"Oudex_Flow_Auto_2026-01-{day:02d}.db").write_bytes(b"x")
+        now = datetime(2026, 2, 1, 9)
+        self.assertIsNotNone(backups.daily_backup(self.repo, now))
+        self.assertIsNone(backups.daily_backup(self.repo, now))
+        self.assertEqual(len(list(folder.glob("Oudex_Flow_Auto_*.db"))), backups.KEEP_DAILY)
+        self.assertTrue(manual.exists())
+
+
+class WorkflowTests(RepoTestCase):
+    def test_reprocessing_a_shipped_fiche_keeps_it_shipped(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.ship(fiche_id, "MSCU1", "2026-02-01")
+        self.repo.save_status_update(fiche_id, "01", "approved_b", "2026-01-07", "", "2026-01-08", False)
+        self.assertEqual(self.repo.get_fiche(fiche_id)["stage"], 4)
+        self.repo.set_order_date(fiche_id, "2026-01-09")
+        self.assertEqual(self.repo.get_fiche(fiche_id)["stage"], 4)
+        with self.assertRaisesRegex(ValueError, "fiche_has_shipments"):
+            self.repo.save_status_update(fiche_id, "02", "rejected_c", "2026-01-07", "x", None, True)
+        self.assertEqual(len(self.repo.fetch_history(fiche_id)), 0)
+
+    def test_fn_code_belongs_to_one_article(self) -> None:
+        self.fiche("1", "FN01")
+        other = self.repo.save_ref("2", "Other")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "duplicate_fn"):
+            self.repo.create_fiche(" fn01", other, "Other", "01", None)
+
+    def test_same_container_cannot_be_added_twice_to_a_fiche(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.ship(fiche_id, "MSCU 1", None)
+        with self.assertRaisesRegex(ValueError, "duplicate_container"):
+            self.ship(fiche_id, "mscu1", None)
+        self.ship(fiche_id, "-", None)
+        self.ship(fiche_id, "-", None)
+
+    def test_late_and_waiting_columns(self) -> None:
+        late, at_port, on_time = (self.fiche(str(n), f"FN0{n}", 3) for n in (1, 2, 3))
+        self.ship(late, "A1", "2026-02-01")
+        self.ship(at_port, "B1", "2026-02-01", port="2026-02-02")
+        self.ship(on_time, "C1", "2026-03-01")
+        waiting = self.fiche("4", "FN04")
+        snapshot = self.repo.get_dashboard_snapshot(date(2026, 2, 11))
+        column = TAB_DEFINITIONS["in_transit"].index("days_late")
+        self.assertEqual({r.fiche_id: r.values[column] for r in snapshot.tabs["in_transit"]}, {late: "10", at_port: "", on_time: ""})
+        self.assertEqual(snapshot.stats["late"], 1)
+        row = next(r for r in snapshot.tabs["in_progress"] if r.fiche_id == waiting)
+        self.assertEqual(row.values[TAB_DEFINITIONS["in_progress"].index("waiting_days")], "41")
+        for tab_id in TAB_ORDER:
+            for item in snapshot.tabs[tab_id]:
+                self.assertEqual(len(item.values), len(TAB_DEFINITIONS[tab_id]), tab_id)
+
+    def test_excel_import_keeps_codes_and_is_all_or_nothing(self) -> None:
+        path = self.folder / "in.xlsx"
+        book = Workbook()
+        for row in ([None], ["Code article", "Désignation", "FN"], [903, "Lavabo", "FN14"], [904.0, "Douche"], [None, "x"]):
+            book.active.append(row)
+        book.save(path)
+        with patch.object(self.repo, "_import_ref_rows", side_effect=lambda rows: self.repo.cur.execute("INSERT INTO ref (code_ref) VALUES ('z')") and 1 / 0):
+            with self.assertRaises(ZeroDivisionError):
+                self.repo.import_ref_excel(str(path))
+        self.assertEqual(self.repo.import_ref_excel(str(path)), (2, 1))
+        self.repo.cur.execute("SELECT code_ref FROM ref ORDER BY id")
+        self.assertEqual([row[0] for row in self.repo.cur.fetchall()], ["903", "904"])
+
+
+class DialogTests(RepoTestCase):
+    def test_editing_keeps_an_empty_sent_date_empty(self) -> None:
+        fiche_id = self.fiche("1", "FN01", sent=None)
+        ref_id = self.repo.get_fiche(fiche_id)["ref_id"]
+        ui.EditDialog(self.repo, self.translator, DashboardRow(fiche_id, "fiche", "", [], ref_id=ref_id, fiche_id=fiche_id)).accept()
+        self.assertIsNone(self.repo.get_fiche(fiche_id)["date_envoi"])
+
+    def test_updating_a_container_keeps_unlisted_carrier_and_empty_dates(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.ship(fiche_id, "A1", "2026-02-01", carrier="MSC")
+        odd = self.repo.save_shipment(fiche_id, None, "A2", "Local Lines", None, None, None, None, "")
+        dialog = ui.LogisticsDialog(self.repo, self.translator, fiche_id)
+        dialog.refresh_shipments(odd)
+        dialog.update_current_shipment()
+        saved = self.repo.get_shipment(odd)
+        self.assertEqual((saved["navire"], saved["date_expedition"], saved["date_eta"]), ("Local Lines", None, None))
+
+
+class ExportTests(RepoTestCase):
+    def test_exports_have_article_code_real_dates_and_no_formulas(self) -> None:
+        fiche_id = self.fiche("=1+1", "FN01", 3)
+        self.ship(fiche_id, "A1", "2026-02-01")
+        self.ship(fiche_id, "A2", None)
+        self.fiche("7", "FN02")
+        for language in ("ar", "fr", "en"):
+            translator = Translator(language)
+            path = self.folder / f"{language}.xlsx"
+            export_to_excel(self.repo, str(path), translator)
+            book = load_workbook(path)
+            shipped = book[translator.t("sheet_shipped_export")]
+            self.assertEqual((shipped["A2"].value, shipped["A2"].data_type), ("=1+1", "s"))
+            self.assertEqual(shipped["G2"].value, datetime(2026, 2, 1))
+            self.assertIn("A2:A3", {str(r) for r in shipped.merged_cells.ranges})
+            self.assertEqual(book[translator.t("sheet_in_progress_export")]["A2"].value, "7")
+            word = self.folder / f"{language}.docx"
+            export_to_word(self.repo, str(word), translator)
+            cells = [cell.text for table in Document(word).tables for row in table.rows for cell in row.cells]
+            self.assertIn("01/02/2026", cells)
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_versions_and_manifest_filenames(self) -> None:
+        self.assertFalse(drive_update.is_newer_version("4.5.0", "4.5"))
+        self.assertTrue(drive_update.is_newer_version("4.5.1", "4.5.0"))
+        path = Path(drive_update._download_path("..\\..\\evil.exe"))
+        self.addCleanup(path.parent.rmdir)
+        self.assertEqual(path.name, "evil.exe")
+        self.assertTrue(path.parent.name.startswith("oudex_flow_update_"))
+
+    def test_program_update_must_be_an_executable(self) -> None:
+        def fake(_file_id, dest, **_kwargs):
+            Path(dest).write_text("oops")
+            return dest
+
+        with patch.object(drive_update, "download_drive_file", fake), self.assertRaisesRegex(ValueError, "installer"):
+            drive_update.download_program_update({"drive_file_id": "x", "filename": "a.exe"})
+
+
+class UpdateSourceTests(unittest.TestCase):
+    """The shared manifest and the GitHub releases: the newest program is offered."""
+
+    REPOSITORY = "Someone/Oudex-Flow"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def configure(self, **values) -> None:
+        (self.folder / "manifest.json").write_text(json.dumps(values), encoding="utf-8")
+
+    def check(self, drive=None, github=None) -> dict:
+        def answer(value):
+            def call(*_args, **_kwargs):
+                if isinstance(value, Exception):
+                    raise value
+                return value or {}
+            return call
+
+        with patch.object(drive_update, "fetch_json", answer(drive)), patch.object(drive_update, "github_app_info", answer(github)):
+            return drive_update.check_updates(str(self.folder / "x.db"), local_app_version="4.5.0", base_dir=self.folder)
+
+    @staticmethod
+    def shared(version: str) -> dict:
+        return {"app": {"version": "99", "drive_file_id": "OUDEX"}, "oudex_flow": {"app": {"version": version, "drive_file_id": "FLOW"}}}
+
+    def test_the_newest_source_wins_and_oudex_is_ignored(self) -> None:
+        self.configure(update_manifest_url="https://example.org/m.json", github_repository=self.REPOSITORY)
+        release = {"version": "4.7.0", "url": "https://github.com/x", "sha256": "0" * 64}
+        self.assertEqual(self.check(self.shared("4.6.0"), release)["app_info"], release)
+        self.assertEqual(self.check(self.shared("4.8.0"), release)["app_info"]["drive_file_id"], "FLOW")
+        self.assertEqual(self.check(self.shared("4.5.0"))["status"], "up_to_date")
+
+    def test_one_broken_source_does_not_hide_the_other(self) -> None:
+        self.configure(update_manifest_url="https://example.org/m.json", github_repository=self.REPOSITORY)
+        self.assertEqual(self.check(self.shared("4.6.0"), OSError("offline"))["status"], "available")
+        with self.assertRaises(OSError):
+            self.check(self.shared("4.5.0"), OSError("offline"))
+
+    def test_without_any_source_nothing_is_asked(self) -> None:
+        self.configure(product="Oudex Flow")
+        self.assertEqual(self.check(OSError(), OSError())["status"], "not_configured")
+
+    def test_a_release_needs_its_installer_and_its_digest(self) -> None:
+        name = "Oudex_Flow_Setup_4.6.0.exe"
+        asset = {"name": name, "digest": "sha256:" + "a" * 64, "browser_download_url": f"https://github.com/{self.REPOSITORY}/releases/download/v4.6.0/{name}"}
+
+        def info(**changes) -> dict:
+            body = json.dumps({"tag_name": "v4.6.0", "assets": [{**asset, **changes}]}).encode()
+            with patch.object(drive_update.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(body)):
+                return drive_update.github_app_info(self.REPOSITORY)
+
+        self.assertEqual((info()["version"], info()["sha256"]), ("4.6.0", "a" * 64))
+        self.assertEqual(info(digest=None), {})
+        self.assertEqual(info(name="other.exe"), {})
+        self.assertEqual(info(browser_download_url="https://example.org/" + name), {})
+
+    def test_a_github_installer_is_checked_before_use(self) -> None:
+        def fake(_url, dest, **_kwargs):
+            Path(dest).write_bytes(b"MZ changed")
+            return dest
+
+        with patch.object(drive_update, "download_file", fake), self.assertRaisesRegex(ValueError, "checksum"):
+            drive_update.download_program_update({"url": "https://github.com/x", "filename": "a.exe", "sha256": "0" * 64})
+
+
+class TranslationTests(unittest.TestCase):
+    def test_all_languages_have_the_same_keys(self) -> None:
+        self.assertEqual(set(AR_STRINGS), set(EN_STRINGS))
+        self.assertEqual(set(FR_STRINGS), set(EN_STRINGS))
+
+
+class MainWindowTests(RepoTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for number in (1, 2, 10):
+            self.fiche(str(number), f"FN{number}")
+        # Plain functions: PySide crashes when a QObject class holds MagicMock attributes.
+        for target in (
+            patch.object(ui, "get_db_path", return_value=self.db_path),
+            patch.object(ui.MainWindow, "check_drive_updates_on_startup", lambda _self: None),
+            patch.object(ui.MainWindow, "start_device_telemetry", lambda _self: None),
+            patch.object(ui.MainWindow, "run_daily_backup", lambda _self: None),
+            patch.object(ui.telemetry, "send_shutdown_event"),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        self.window = ui.MainWindow()
+        self.addCleanup(self._destroy_window)
+        self.table = self.window.tables["submitted"]
+
+    def _destroy_window(self) -> None:
+        # Destroy it now: windows left to interpreter shutdown outlive QApplication and crash.
+        self.window.close()
+        self.table = None
+        shiboken6.delete(self.window)
+
+    def codes(self) -> list[str]:
+        return [self.table.item(r, 0).text() for r in range(self.table.rowCount()) if not self.table.isRowHidden(r)]
+
+    def test_sorting_cycles_and_survives_refresh_and_search(self) -> None:
+        self.table.cycle_sort(0)
+        self.table.cycle_sort(0)
+        self.assertEqual(self.codes(), ["10", "2", "1"])
+        self.window.refresh_all()
+        self.assertEqual(self.codes(), ["10", "2", "1"])
+        self.window.search_edit.setText("article fn10")
+        self.assertEqual(self.codes(), ["10"])
+        self.table.cycle_sort(0)
+        self.assertEqual(self.codes(), ["10"])
+        self.window.search_edit.clear()
+        self.assertEqual(self.codes(), ["1", "2", "10"])
+
+    def test_refresh_keeps_selection(self) -> None:
+        self.table.selectRow(1)
+        before = self.table.current_row_context().item_id
+        self.window.refresh_all()
+        self.assertEqual(self.table.current_row_context().item_id, before)
+
+    def test_delete_asks_first_and_saves_a_backup(self) -> None:
+        self.window.tables["all_articles"].selectRow(0)
+        box = FakeMessageBox(QMessageBox.StandardButton.No)
+        with patch.object(ui, "QMessageBox", box):
+            self.window.delete_selected("all_articles")
+            self.assertEqual([kind for kind, _message in box.shown], ["question"])
+            self.assertEqual(self.window.tables["all_articles"].rowCount(), 3)
+            box.answer = QMessageBox.StandardButton.Yes
+            self.window.delete_selected("all_articles")
+        self.assertEqual(self.window.tables["all_articles"].rowCount(), 2)
+        self.assertEqual(len(list((self.folder / "Backups").glob("Oudex_Flow_Before_Delete_*.db"))), 1)
+
+    def test_nothing_is_deleted_when_the_backup_fails(self) -> None:
+        self.window.tables["all_articles"].selectRow(0)
+        box, failure = FakeMessageBox(), OSError("disk full")
+
+        def fail(*_args) -> None:
+            raise failure
+
+        with patch.object(ui, "QMessageBox", box), patch.object(backups, "safety_backup", fail):
+            self.window.delete_selected("all_articles")
+        failure.__traceback__ = None   # it refers to the window
+        self.assertEqual([kind for kind, _message in box.shown], ["question", "warning"])
+        self.assertEqual(self.window.tables["all_articles"].rowCount(), 3)
+
+    def test_export_to_an_open_file_reports_it(self) -> None:
+        def locked(*_args) -> None:
+            raise PermissionError("locked")
+
+        box = FakeMessageBox()
+        with patch.object(ui, "QMessageBox", box):
+            self.window._export(locked, str(self.folder / "x.xlsx"))
+        self.assertEqual(box.shown, [("warning", self.window.t("file_locked"))])
+
+    def test_row_buttons_follow_the_selection(self) -> None:
+        def enabled() -> set[str]:
+            return {name for name, button in self.window.row_buttons.items() if button.isEnabled()}
+
+        self.window.tabs_widget.setCurrentIndex(TAB_ORDER.index("submitted"))
+        self.assertEqual(enabled(), set())
+        self.table.selectRow(0)
+        self.assertEqual(enabled(), {"process", "edit", "delete"})
+        self.assertIn("(3)", self.window.tabs_widget.tabText(TAB_ORDER.index("submitted")))
+
+    def test_the_guide_opens_in_the_language_of_the_interface(self) -> None:
+        opened: list[str] = []
+
+        class Services:
+            @staticmethod
+            def openUrl(url) -> bool:
+                opened.append(Path(url.toLocalFile()).name)
+                return True
+
+        with patch.object(ui, "QDesktopServices", Services), patch.object(ui, "QMessageBox", FakeMessageBox()):
+            for language in ("ar", "fr", "en"):
+                self.window.translator.set_language(language)
+                self.window.guide_button.click()
+        self.assertEqual(opened, [USER_GUIDES[language] for language in ("ar", "fr", "en")])
+
+    def test_background_results_arrive_on_the_main_thread(self) -> None:
+        seen = []
+        task = ui.BackgroundTask(lambda _p: threading.get_ident(), self.window)
+        task.succeeded.connect(lambda worker: seen.append((worker, threading.get_ident())))
+        task.start()
+        deadline = time.monotonic() + 5
+        while not seen and time.monotonic() < deadline:
+            self.app.processEvents()
+        worker, receiver = seen[0]
+        self.assertNotEqual(worker, receiver)
+        self.assertEqual(receiver, threading.get_ident())
+
+    def test_arabic_dialogs_keep_day_first_dates(self) -> None:
+        self.addCleanup(ui.install_qt_translation, "en")
+        self.window.translator.set_language("ar")
+        self.window.apply_language()
+        ui.install_qt_translation("ar")
+        dialog = ui.LogisticsDialog(self.repo, self.window.translator, 1, self.window)
+        self.assertEqual(dialog.departure_date.date_edit.displayFormat(), "dd/MM/yyyy")
+
+    def test_every_language_can_be_applied(self) -> None:
+        for language, direction in (("fr", Qt.LayoutDirection.LeftToRight), ("ar", Qt.LayoutDirection.RightToLeft)):
+            self.window.translator.set_language(language)
+            self.window.apply_language()
+            self.assertEqual(self.window.layoutDirection(), direction)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,7 @@
+# The rules are named: newer versions of Ruff turn on more of them, and would fail on style only.
+target-version = "py312"
+exclude = ["Archives", "Documents", "Output", "build", "dist", "installer_out", "release"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402"]
