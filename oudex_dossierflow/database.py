@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import time
 import unicodedata
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -556,8 +557,27 @@ class DossierFlowRepository:
         finally:
             partial.unlink(missing_ok=True)
 
+    def _overwrite_from(self, source: str | os.PathLike[str], timeout: float = 10.0) -> None:
+        """Copy source into the open database, in one transaction.
+
+        The file itself is not replaced: Windows refuses that while another
+        program, or a second window of this one, has it open.
+        """
+        deadline = time.monotonic() + timeout
+
+        def stop_when_late(status: int, _remaining: int, _total: int) -> None:
+            # Without this, sqlite3 waits for ever for a locked database.
+            if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > deadline:
+                raise ValueError("database_busy")
+
+        with closing(sqlite3.connect(source)) as origin:
+            origin.backup(self.conn, progress=stop_when_late)
+
     def restore_database(self, source: str) -> None:
-        """Replace the active database, keeping the current one if anything goes wrong."""
+        """Replace the active data, keeping the current one if anything goes wrong.
+
+        The connection stays open all along, so a failure never leaves the program without a database.
+        """
         active = Path(self.db_path)
         staged = active.with_name(active.name + ".restore")
         previous = active.with_name(active.name + ".previous")
@@ -565,15 +585,12 @@ class DossierFlowRepository:
             shutil.copyfile(source, staged)
             validate_database_file(staged)
             self.backup_database(str(previous))
-            self.close()
+            self._overwrite_from(staged)
             try:
-                os.replace(staged, active)
-                self.connect()
+                self.setup_database()
             except Exception:
-                if self.connection is not None:
-                    self.connection.close()
-                os.replace(previous, active)
-                self.connect()
+                self.conn.rollback()
+                self._overwrite_from(previous)
                 raise
         finally:
             staged.unlink(missing_ok=True)

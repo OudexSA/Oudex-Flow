@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.5.1 — 2026-12-25
+
+- Corrected: the update of the database, or the restoration of a backup, failed when another window or program had the database open. The program then lost its database until it was started again, and showed `AssertionError`.
+- When the database stays locked, a clear message says so, the data is kept, and it is possible to try again.
+- Corrected: in Arabic, the containers window could lose the selected container after it was saved.
+
 ## 4.5.0 — 2026-12-24
 
 ### Interface

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_TITLE = "Oudex Flow"
-APP_VERSION = "4.5.0"
+APP_VERSION = "4.5.1"
 APP_ORG = "Oudex"
 DB_FILENAME = "Oudex_DossierFlow.db"
 LEGACY_DB_FILENAME = "SuiviPro_Manager.db"

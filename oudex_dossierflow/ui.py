@@ -1136,7 +1136,7 @@ class LogisticsDialog(QDialog):
         if select_id is not None:
             for row_index in range(self.table.rowCount()):
                 if self.table.item(row_index, 0).data(Qt.ItemDataRole.UserRole) == select_id:
-                    self.table.selectRow(row_index)
+                    self.table.setCurrentCell(row_index, 0)   # selectRow can select nothing from right to left
                     break
         self.table.blockSignals(False)
         if select_id is not None:

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -92,22 +93,41 @@ class DataSafetyTests(RepoTestCase):
             self.assertEqual(len(self.repo.fetch_available_refs()), 1)
         self.assertEqual({p.name for p in self.folder.iterdir()}, {"test.db", "bad.db", "foreign.db"})
 
-    def test_failed_reopen_rolls_back_to_previous_database(self) -> None:
+    def test_failed_migration_rolls_back_to_previous_database(self) -> None:
         self.repo.save_ref("1", "Kept")
         source = self.folder / "copy.db"
         self.repo.backup_database(str(source))
         self.repo.save_ref("2", "Also kept")
-        original, calls = self.repo.connect, []
-
-        def connect_failing_once() -> None:
-            calls.append(1)
-            if len(calls) == 1:
-                raise sqlite3.OperationalError("boom")
-            original()
-
-        with patch.object(self.repo, "connect", connect_failing_once), self.assertRaises(sqlite3.OperationalError):
-            self.repo.restore_database(str(source))
+        with patch.object(self.repo, "setup_database", side_effect=sqlite3.OperationalError("boom")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.repo.restore_database(str(source))
         self.assertEqual(len(self.repo.fetch_available_refs()), 2)
+
+    def test_restore_works_while_another_window_has_the_database_open(self) -> None:
+        self.repo.save_ref("1", "First")
+        source = self.folder / "copy.db"
+        self.repo.backup_database(str(source))
+        self.repo.save_ref("2", "Second")
+        with closing(sqlite3.connect(self.db_path)) as other:
+            other.execute("SELECT COUNT(*) FROM ref").fetchone()
+            self.repo.restore_database(str(source))
+            self.assertEqual(other.execute("SELECT COUNT(*) FROM ref").fetchone()[0], 1)
+        self.assertEqual(len(self.repo.fetch_available_refs()), 1)
+
+    def test_a_locked_database_gives_an_error_and_can_be_retried(self) -> None:
+        source = self.folder / "copy.db"
+        self.repo.backup_database(str(source))
+        self.repo.save_ref("1", "Kept")
+        overwrite = self.repo._overwrite_from
+        with closing(sqlite3.connect(self.db_path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            with patch.object(self.repo, "_overwrite_from", lambda path: overwrite(path, 0.3)):
+                with self.assertRaisesRegex(ValueError, "database_busy"):
+                    self.repo.restore_database(str(source))
+            other.execute("ROLLBACK")
+        self.assertEqual(len(self.repo.fetch_available_refs()), 1)
+        self.repo.restore_database(str(source))
+        self.assertEqual(len(self.repo.fetch_available_refs()), 0)
 
     def test_backup_and_restore_round_trip(self) -> None:
         self.repo.save_ref("1", "First")
@@ -201,6 +221,7 @@ class DialogTests(RepoTestCase):
         odd = self.repo.save_shipment(fiche_id, None, "A2", "Local Lines", None, None, None, None, "")
         dialog = ui.LogisticsDialog(self.repo, self.translator, fiche_id)
         dialog.refresh_shipments(odd)
+        self.assertEqual(len(dialog.table.selectionModel().selectedRows()), 1)
         dialog.update_current_shipment()
         saved = self.repo.get_shipment(odd)
         self.assertEqual((saved["navire"], saved["date_expedition"], saved["date_eta"]), ("Local Lines", None, None))
