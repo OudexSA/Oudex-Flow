@@ -39,7 +39,8 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $notes = [regex]::Match((Get-Content CHANGELOG.md -Raw), "(?ms)^## $([regex]::Escape($version)) [^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
           if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
-          Set-Content notes.md $notes -Encoding utf8
+          # One line only: versions up to 4.5.1 show it in their update window. The details stay in CHANGELOG.md.
+          Set-Content notes.md "Oudex Flow $version - نسخة جديدة / Nouvelle version / New version" -Encoding utf8
           $files = Get-ChildItem "release\$version\2_PUBLIC_GitHub" -File | ForEach-Object FullName
           gh release create $env:GITHUB_REF_NAME $files --title "Oudex Flow $version" --notes-file notes.md --verify-tag
           if ($LASTEXITCODE) { throw 'The release was not created' }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.5.2 — 2026-12-25
+
+- Several projects: the button *Project*, at the top of the window, creates, renames and opens them. Each project has its own database, backups and updates, so their data never mix. The present data stay where they are, as the main project.
+- The name of the project is in the title of the window, in the reports and in the names of the files.
+- Display size in percent, from 60 to 125 %: menu *Settings*, *Display size*. *Automatic* makes the interface smaller by itself on a small screen.
+- The update window no longer shows the technical notes of a version.
+
 ## 4.5.1 — 2026-12-25
 
 - Corrected: the update of the database, or the restoration of a backup, failed when another window or program had the database open. The program then lost its database until it was started again, and showed `AssertionError`.

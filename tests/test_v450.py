@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from oudex_dossierflow import backups, drive_update, ui
+from oudex_dossierflow import backups, display, drive_update, icons, projects, ui
 from oudex_dossierflow.constants import TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
 from oudex_dossierflow.database import DashboardRow, DossierFlowRepository
 from oudex_dossierflow.exporters import export_to_excel, export_to_word
@@ -335,13 +336,74 @@ class UpdateSourceTests(unittest.TestCase):
             drive_update.download_program_update({"url": "https://github.com/x", "filename": "a.exe", "sha256": "0" * 64})
 
 
+class DisplayTests(unittest.TestCase):
+    def test_automatic_size_only_makes_small_screens_smaller(self) -> None:
+        for screen, expected in (((1920, 1080), 100), ((1366, 768), 100), ((1280, 720), 90), ((1093, 614), 75), ((800, 600), 70), ((0, 0), 100)):
+            self.assertEqual(display.automatic_size(*screen), expected, screen)
+
+    def test_the_chosen_size_wins_and_a_wrong_one_is_ignored(self) -> None:
+        for stored, expected in (("80", 0.8), (75, 0.75), ("7", 0.9), ("x", 0.9), (100, None)):
+            settings = type("Settings", (), {"value": lambda _self, _key, _default, stored=stored: stored})()
+            with (
+                patch.object(display, "QSettings", lambda *_names, settings=settings: settings),
+                patch.object(display, "screen_size", lambda: (1280, 720)),
+                patch.dict(os.environ),
+            ):
+                os.environ.pop(display.VARIABLE, None)
+                display.prepare()
+                self.assertEqual(os.environ.get(display.VARIABLE), None if expected is None else str(expected))
+                display.forget()
+                self.assertNotIn(display.VARIABLE, os.environ)
+
+
+class ProjectTests(RepoTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.list = projects.ProjectList(self.db_path)
+
+    def test_the_main_project_keeps_its_database_and_names_are_unique(self) -> None:
+        self.assertEqual(self.list.path(projects.MAIN), self.db_path)
+        self.assertEqual(self.list.items(), [projects.Project(projects.MAIN, "")])
+        self.list.rename(projects.MAIN, " NORD ")
+        for name, error in (("nord", "taken"), ("  ", "invalid"), ("x" * 41, "invalid")):
+            with self.assertRaisesRegex(ValueError, error):
+                self.list.create(name)
+        for name in ("SUD", "CON", "a/b:c", "نواكشوط"):
+            DossierFlowRepository(self.list.path(self.list.create(name))).close()
+        self.assertEqual({item.name for item in self.list.items()}, {"NORD", "SUD", "CON", "a/b:c", "نواكشوط"})
+
+    def test_projects_are_found_without_their_list(self) -> None:
+        key = self.list.create("SUD")
+        DossierFlowRepository(self.list.path(key)).close()
+        self.list.select(key)
+        self.assertEqual(self.list.current().name, "SUD")
+        self.list.file.write_text("broken", encoding="utf-8")
+        self.assertEqual([item.key for item in self.list.items()], [projects.MAIN, key])
+        self.assertEqual(self.list.current().key, projects.MAIN)
+
+    def test_a_project_never_receives_the_database_of_another(self) -> None:
+        main, own = {"version": "1", "drive_file_id": "NORD"}, {"version": "2", "drive_file_id": "SUD"}
+        manifest = {"oudex_dossierflow": {"data_db_only": main}}
+        self.assertEqual(drive_update.manifest_database_info(manifest), main)
+        self.assertEqual(drive_update.manifest_database_info(manifest, "SUD"), {})
+        manifest["oudex_dossierflow"]["projects"] = {"Sud": {"data_db_only": own}}
+        self.assertEqual(drive_update.manifest_database_info(manifest, "SUD"), own)
+        self.assertEqual(drive_update.manifest_database_info(manifest), main)
+
+
 class TranslationTests(unittest.TestCase):
+    def test_every_icon_exists(self) -> None:
+        source = Path(ui.__file__).read_text(encoding="utf-8")
+        self.assertLessEqual(set(re.findall(r'\bicon\("(\w+)"', source)), set(icons.GLYPHS))
+
     def test_all_languages_have_the_same_keys(self) -> None:
         self.assertEqual(set(AR_STRINGS), set(EN_STRINGS))
         self.assertEqual(set(FR_STRINGS), set(EN_STRINGS))
 
 
 class MainWindowTests(RepoTestCase):
+    check_at_startup = staticmethod(ui.MainWindow.check_drive_updates_on_startup)
+
     def setUp(self) -> None:
         super().setUp()
         for number in (1, 2, 10):
@@ -382,6 +444,71 @@ class MainWindowTests(RepoTestCase):
         self.assertEqual(self.codes(), ["10"])
         self.window.search_edit.clear()
         self.assertEqual(self.codes(), ["1", "2", "10"])
+
+    def add_project(self, *names: str) -> None:
+        answers = iter(names)
+        with patch.object(self.window, "_ask_project_name", lambda *_args: next(answers)):
+            self.window.create_project()
+
+    def test_two_projects_do_not_share_their_data(self) -> None:
+        self.window.search_edit.setText("fn10")
+        self.add_project("NORD", "SUD")
+        self.assertEqual(self.window.project.name, "SUD")
+        self.assertIn("SUD", self.window.windowTitle())
+        self.assertEqual((self.codes(), self.window.search_edit.text()), ([], ""))
+        self.window.repo.save_ref("77", "Only in SUD")
+        self.window.switch_project(projects.MAIN)
+        self.assertEqual((self.window.project.name, self.codes()), ("NORD", ["1", "2", "10"]))
+        key = self.window.projects.items()[1].key
+        self.window.switch_project(key)
+        self.assertEqual(self.window.tables["all_articles"].rowCount(), 1)
+        self.assertNotEqual(Path(self.window.repo.db_path).parent, self.folder)
+        self.assertEqual(self.window.projects.current().key, key)
+
+    def test_a_project_that_does_not_open_leaves_the_present_one(self) -> None:
+        self.add_project("NORD", "SUD")
+        self.window.switch_project(projects.MAIN)
+        key = self.window.projects.items()[1].key
+        Path(self.window.projects.path(key)).write_bytes(b"not a database" * 100)
+        box = FakeMessageBox()
+        with patch.object(ui, "QMessageBox", box):
+            self.window.switch_project(key)
+        self.assertEqual([kind for kind, _message in box.shown], ["warning"])
+        self.assertEqual((self.window.project.key, self.codes()), (projects.MAIN, ["1", "2", "10"]))
+
+    def test_a_late_answer_about_another_project_is_not_applied(self) -> None:
+        self.add_project("NORD", "SUD")
+        self.window.switch_project(projects.MAIN)
+        asked, dialogs, tasks = [], [], []
+
+        class Task(ui.BackgroundTask):
+            def start(self) -> None:
+                tasks.append(self)
+
+            def isRunning(self) -> bool:
+                return True
+
+        def check(_path, project=""):
+            asked.append(project)
+            return {"status": "available", "data_update": True}
+
+        def dialog(*_args, **kwargs):
+            dialogs.append(kwargs["project"].name)
+            return type("Dialog", (), {"exec": lambda _self: False})()
+
+        with (
+            patch.object(ui, "BackgroundTask", Task),
+            patch.object(ui.MainWindow, "check_drive_updates_on_startup", self.check_at_startup),
+            patch.object(drive_update, "check_updates", check),
+            patch.object(ui, "DriveDatabaseUpdateDialog", dialog),
+            patch.object(ui.telemetry, "queue_update_event", lambda *_args, **_kwargs: None),
+        ):
+            self.window.check_drive_updates_on_startup()
+            self.window.switch_project(self.window.projects.items()[1].key)
+            tasks[0]._run()   # asked for NORD, answered now
+            self.assertEqual(dialogs, [])
+            tasks[1]._run()   # asked again, for SUD
+        self.assertEqual((asked, dialogs), (["", "SUD"], ["SUD"]))
 
     def test_refresh_keeps_selection(self) -> None:
         self.table.setCurrentCell(1, 0)

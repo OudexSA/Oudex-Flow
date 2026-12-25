@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QDate, QLibraryInfo, QObject, QSettings, QSize, QStringListModel, Qt, QTimer, QTranslator, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -62,7 +63,7 @@ from .constants import (
     TRACKING_URLS,
 )
 from .database import DashboardRow, DossierFlowRepository
-from . import backups, drive_update, telemetry
+from . import backups, display, drive_update, projects, telemetry
 from .diagnostics import LOG_FILENAME, install_exception_hooks, logger, setup_logging
 from .exporters import export_to_excel, export_to_word
 from .i18n import Translator
@@ -149,6 +150,16 @@ def select_or_add(combo: QComboBox, text: str) -> None:
     if combo.findText(text) < 0:
         combo.addItem(text)
     combo.setCurrentText(text)
+
+
+def published_name(project: projects.Project) -> str:
+    """The name to look for in the update manifest; nothing for the main project."""
+    return "" if project.key == projects.MAIN else project.name
+
+
+def for_project(translator: Translator, project: projects.Project, message: str) -> str:
+    """Say which project a question is about, once projects have names."""
+    return f"{translator.t('project')}: {project.name}\n\n{message}" if project.name else message
 
 
 def confirm(parent: QWidget, translator: Translator, message: str) -> bool:
@@ -1305,9 +1316,13 @@ class DriveDatabaseUpdateDialog(QDialog):
         *,
         initial_result: dict[str, Any] | None = None,
         startup_prompt: bool = False,
+        project: projects.Project = projects.Project(projects.MAIN, ""),
+        device_db_path: str = "",
     ) -> None:
         super().__init__(parent)
         self.repo = repo
+        self.project = project
+        self.device_db_path = device_db_path or repo.db_path   # the program and its tracking belong to no project
         self.translator = translator
         self.remote_app_info: dict[str, Any] = {}
         self.remote_info: dict[str, Any] = {}
@@ -1580,7 +1595,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.notes_value.setText("")
         self._run_task(
             self.t("drive_checking"),
-            lambda _progress: drive_update.check_updates(self.repo.db_path),
+            lambda _progress: drive_update.check_updates(self.repo.db_path, project=published_name(self.project)),
             lambda result: self.apply_update_result(result, notify=True),
             indeterminate=True,
         )
@@ -1596,7 +1611,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.remote_info = dict(result.get("data_info") or {}) if data_available else {}
         self.program_remote_value.setText(str(result.get("remote_app_version") or "-"))
         self.remote_value.setText(str(result.get("remote_data_version") or self.remote_info.get("version") or "-"))
-        self.notes_value.setText(str(result.get("notes") or self.remote_info.get("notes") or "-"))
+        self.notes_value.setText("-")   # what changed is for developers: it is in CHANGELOG.md
         self.program_button.setEnabled(app_available)
         self.apply_button.setEnabled(data_available)
 
@@ -1652,10 +1667,10 @@ class DriveDatabaseUpdateDialog(QDialog):
 
     def _on_program_downloaded(self, setup_path: str) -> None:
         try:
-            drive_update.mark_app_version_installed(self.repo.db_path, self.remote_app_info)
+            drive_update.mark_app_version_installed(self.device_db_path, self.remote_app_info)
             try:
                 telemetry.queue_update_event(
-                    self.repo.db_path,
+                    self.device_db_path,
                     "program_update_started",
                     remote_app_version=str(self.remote_app_info.get("version") or ""),
                     remote_app_filename=str(self.remote_app_info.get("filename") or ""),
@@ -1687,7 +1702,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         answer = QMessageBox.question(
             self,
             self.t("drive_update_title"),
-            self.t("drive_confirm_apply"),
+            for_project(self.translator, self.project, self.t("drive_confirm_apply")),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1706,7 +1721,7 @@ class DriveDatabaseUpdateDialog(QDialog):
             backup_path = drive_update.apply_downloaded_database(self.repo, downloaded_db_path, self.remote_info)
             try:
                 telemetry.queue_update_event(
-                    self.repo.db_path,
+                    self.device_db_path,
                     "database_update_applied",
                     remote_data_version=str(self.remote_info.get("version") or ""),
                     remote_data_filename=str(self.remote_info.get("filename") or ""),
@@ -1734,7 +1749,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = QSettings(APP_ORG, APP_TITLE)
         self.translator = Translator(str(self.settings.value("language", "ar")))
-        self.repo = DossierFlowRepository(get_db_path())
+        self.projects = projects.ProjectList(get_db_path())
+        self.project = self.projects.current()
+        self.repo = self._open_project_database()
         self.status_icons = {key: make_status_icon(color) for key, color in STATUS_ICONS.items()}
         self.tables: dict[str, DataTable] = {}
         self.stat_cards: dict[str, StatCard] = {}
@@ -1876,6 +1893,12 @@ class MainWindow(QMainWindow):
         title_block.addWidget(self.subtitle_label)
         header_layout.addWidget(self.header_icon_label, 0, Qt.AlignmentFlag.AlignTop)
         header_layout.addLayout(title_block, 1)
+        self.project_button = ActionButton()
+        self.project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.project_menu = QMenu(self)
+        self.project_button.setMenu(self.project_menu)
+        self._configure_action_button(self.project_button, "project")
+        header_layout.addWidget(self.project_button)
         header_layout.addStretch(1)
 
         self.developer_widget = QWidget()
@@ -2170,6 +2193,8 @@ class MainWindow(QMainWindow):
         for action in [self.backup_action, self.restore_action, self.drive_update_action, self.reset_action, self.open_folder_action]:
             self.system_menu.addAction(action)
         self.system_menu.addSeparator()
+        self._create_display_menu()
+        self.system_menu.addSeparator()
         self.system_menu.addAction(self.exit_action)
         for action, name in (
             (self.backup_action, "backup"),
@@ -2187,11 +2212,131 @@ class MainWindow(QMainWindow):
         self.log_action = self.help_menu.addAction(icon("info"), "", self.open_log)
         self.about_action = self.help_menu.addAction(self.app_icon, "", self.show_about)
 
+    def _create_display_menu(self) -> None:
+        self.display_menu = self.system_menu.addMenu(icon("display"), "")
+        self.display_actions: dict[int, QAction] = {}
+        group = QActionGroup(self)
+        current = display.chosen_size(self.settings)
+        for size in (display.AUTOMATIC, *display.SIZES):
+            action = self.display_menu.addAction("" if size == display.AUTOMATIC else f"{size} %")
+            action.setCheckable(True)
+            action.setChecked(size == current)
+            action.triggered.connect(lambda _checked=False, chosen=size: self.set_display_size(chosen))
+            group.addAction(action)
+            self.display_actions[size] = action
+
+    def _open_project_database(self) -> DossierFlowRepository:
+        """The database of the last project; the main one when it cannot be opened."""
+        try:
+            return DossierFlowRepository(self.projects.path(self.project.key))
+        except Exception:
+            if self.project.key == projects.MAIN:
+                raise
+            logger.exception("Project %s cannot be opened", self.project.key)
+            self.project = self.projects.items()[0]
+            return DossierFlowRepository(self.projects.path(self.project.key))
+
+    def _project_label(self, project: projects.Project) -> str:
+        return project.name or self.t("project_main")
+
+    def _refresh_projects(self) -> None:
+        self.setWindowTitle(self.t("app_title") + (f" - {self.project.name}" if self.project.name else ""))
+        self.project_button.setText(f"{self.t('project')}: {self._project_label(self.project)}")
+        self.project_button.setToolTip(self.t("project_tooltip"))
+        self.project_menu.clear()
+        for item in self.projects.items():
+            action = self.project_menu.addAction(self._project_label(item).replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(item.key == self.project.key)
+            action.triggered.connect(lambda _checked=False, key=item.key: self.switch_project(key))
+        self.project_menu.addSeparator()
+        self.project_menu.addAction(icon("create"), self.t("project_new"), self.create_project)
+        self.project_menu.addAction(icon("edit"), self.t("project_rename"), self.rename_project)
+
+    def _ask_project_name(self, title: str, question: str, name: str = "") -> str:
+        text, accepted = QInputDialog.getText(self, title, question, text=name)
+        return text if accepted else ""
+
+    def _project_error(self, exc: Exception) -> None:
+        logger.warning("Project not changed", exc_info=True)
+        QMessageBox.warning(self, self.t("error"), error_text(self.translator, exc))
+
+    def create_project(self) -> None:
+        main = self.projects.items()[0]
+        try:
+            if not main.name:   # with two projects, the first one needs a name too
+                name = self._ask_project_name(self.t("project_new"), self.t("project_name_main"))
+                if not name:
+                    return
+                self.projects.rename(main.key, name)
+                self.project = self.projects.current()
+                self._refresh_projects()
+            name = self._ask_project_name(self.t("project_new"), self.t("project_name"))
+            if not name:
+                return
+            key = self.projects.create(name)
+        except (OSError, ValueError) as exc:
+            self._project_error(exc)
+            return
+        self.switch_project(key)
+
+    def rename_project(self) -> None:
+        name = self._ask_project_name(self.t("project_rename"), self.t("project_name"), self.project.name)
+        if not name:
+            return
+        try:
+            self.projects.rename(self.project.key, name)
+        except (OSError, ValueError) as exc:
+            self._project_error(exc)
+            return
+        self.project = projects.Project(self.project.key, " ".join(name.split()))
+        self._refresh_projects()
+
+    def switch_project(self, key: str) -> None:
+        """Open the database of another project; the present one stays open if that fails."""
+        if key == self.project.key:
+            self._refresh_projects()   # the click has removed the mark of the menu
+            return
+        opened = None
+        try:
+            opened = DossierFlowRepository(self.projects.path(key))
+            self.projects.select(key)
+        except Exception as exc:
+            if opened is not None:
+                opened.close()
+            self._project_error(exc)
+            self._refresh_projects()
+            return
+        previous, self.repo = self.repo, opened
+        previous.close()
+        self.project = next(item for item in self.projects.items() if item.key == key)
+        for field in (self.search_edit, self.ref_code_edit, self.ref_designation_edit, self.bordereau_edit, self.designation_edit):
+            field.clear()   # typed for the other project
+        self._refresh_projects()
+        self.refresh_all()
+        self.run_daily_backup()
+        self.check_drive_updates_on_startup()
+
+    def set_display_size(self, size: int) -> None:
+        if size == display.chosen_size(self.settings):
+            return
+        self.settings.setValue(display.SETTING, size)
+        self.settings.sync()   # the new copy of the program reads it at once
+        if not confirm(self, self.translator, self.t("display_restart")):
+            return
+        try:
+            display.start_again()
+        except OSError as exc:
+            logger.exception("Restart failed")
+            QMessageBox.warning(self, self.t("error"), str(exc))
+            return
+        self.close()
+
     def t(self, key: str, **kwargs: object) -> str:
         return self.translator.t(key, **kwargs)
 
     def apply_language(self) -> None:
-        self.setWindowTitle(self.t("app_title"))
+        self._refresh_projects()
         direction = Qt.LayoutDirection.RightToLeft if self.translator.is_rtl() else Qt.LayoutDirection.LeftToRight
         self.setLayoutDirection(direction)
         # Latin titles and figures would otherwise stay on the left in the Arabic layout.
@@ -2250,6 +2395,8 @@ class MainWindow(QMainWindow):
         self.reset_action.setText(self.t("reset_data"))
         self.open_folder_action.setText(self.t("open_data_folder"))
         self.exit_action.setText(self.t("exit"))
+        self.display_menu.setTitle(self.t("display_size"))
+        self.display_actions[display.AUTOMATIC].setText(self.t("display_automatic"))
         self.help_menu.setTitle(self.t("help_menu"))
         self.guide_action.setText(self.t("user_guide"))
         self.log_action.setText(self.t("open_log"))
@@ -2289,7 +2436,7 @@ class MainWindow(QMainWindow):
     def refresh_telemetry_button(self, status: dict[str, Any] | None = None) -> None:
         if status is None:
             try:
-                status = telemetry.telemetry_status(self.repo.db_path, allow_remote=False)
+                status = telemetry.telemetry_status(self.projects.main_db_path, allow_remote=False)
             except Exception:
                 status = {"enabled": False, "device_id": "", "source": ""}
         self._telemetry_enabled = bool(status.get("enabled"))
@@ -2303,7 +2450,7 @@ class MainWindow(QMainWindow):
         self.telemetry_button.style().polish(self.telemetry_button)
 
     def toggle_telemetry(self) -> None:
-        db_path = self.repo.db_path
+        db_path = self.projects.main_db_path
         new_enabled = not self._telemetry_enabled
 
         def _toggle(_progress) -> tuple[dict[str, Any], str]:
@@ -2337,13 +2484,13 @@ class MainWindow(QMainWindow):
         task.start()
 
     def open_drive_update_dialog(self) -> None:
-        dialog = DriveDatabaseUpdateDialog(self.repo, self.translator, self)
+        dialog = DriveDatabaseUpdateDialog(self.repo, self.translator, self, project=self.project, device_db_path=self.projects.main_db_path)
         QTimer.singleShot(0, dialog.check_updates)
         if dialog.exec():
             self.refresh_all()
 
     def start_device_telemetry(self) -> None:
-        db_path = self.repo.db_path
+        db_path = self.projects.main_db_path
 
         def _start(_progress) -> dict[str, Any]:
             telemetry.queue_startup_heartbeat(db_path)
@@ -2361,7 +2508,7 @@ class MainWindow(QMainWindow):
             self._telemetry_timer.start(60 * 60 * 1000)
 
     def send_device_heartbeat(self) -> None:
-        db_path = self.repo.db_path
+        db_path = self.projects.main_db_path
         task = BackgroundTask(lambda _progress: telemetry.queue_heartbeat_if_due(db_path), self)
         task.finished.connect(task.deleteLater)
         task.start()
@@ -2369,16 +2516,20 @@ class MainWindow(QMainWindow):
     def check_drive_updates_on_startup(self) -> None:
         if self._startup_update_thread is not None and self._startup_update_thread.isRunning():
             return
-        thread = BackgroundTask(lambda _progress: drive_update.check_updates(self.repo.db_path), self)
+        project, db_path = self.project, self.repo.db_path
+        thread = BackgroundTask(lambda _progress: drive_update.check_updates(db_path, project=published_name(project)), self)
         self._startup_update_thread = thread
 
         def _success(result: dict[str, Any]) -> None:
             self._startup_update_thread = None
+            if project != self.project:   # the answer is about the database of another project
+                self.check_drive_updates_on_startup()
+                return
             if str(result.get("status") or "") != "available":
                 return
             try:
                 telemetry.queue_update_event(
-                    self.repo.db_path,
+                    self.projects.main_db_path,
                     "update_available",
                     app_update=bool(result.get("app_update")),
                     data_update=bool(result.get("data_update")),
@@ -2393,6 +2544,8 @@ class MainWindow(QMainWindow):
                 self,
                 initial_result=result,
                 startup_prompt=True,
+                project=self.project,
+                device_db_path=self.projects.main_db_path,
             )
             if dialog.exec():
                 self.refresh_all()
@@ -2431,7 +2584,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(
             self,
             self.t("backup_db"),
-            clean_oudex_filename("Database", "db"),
+            clean_oudex_filename("Database", "db", project=self.project.name),
             "Database (*.db)",
         )
         if not path:
@@ -2448,7 +2601,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, self.t("restore_db"), "", "Database (*.db)")
         if not path:
             return
-        if not confirm(self, self.translator, self.t("confirm_restore")) or not self._safety_backup("Restore"):
+        if not confirm(self, self.translator, for_project(self.translator, self.project, self.t("confirm_restore"))) or not self._safety_backup("Restore"):
             return
         try:
             self.repo.restore_database(path)
@@ -2460,7 +2613,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, self.t("success"), self.t("restore_success"))
 
     def reset_data(self) -> None:
-        message = f"{self.t('confirm_reset')}\n\n{self.t('safety_backup_note')}"
+        message = for_project(self.translator, self.project, f"{self.t('confirm_reset')}\n\n{self.t('safety_backup_note')}")
         if not confirm(self, self.translator, message) or not self._safety_backup("Reset"):
             return
         self.repo.reset_all_data()
@@ -2472,7 +2625,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, self.t("user_guide"), self.t("user_guide_missing"))
 
     def open_log(self) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.repo.db_path).with_name(LOG_FILENAME))))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.projects.main_db_path).with_name(LOG_FILENAME))))
 
     def show_about(self) -> None:
         QMessageBox.about(self, self.t("about"), self.t("about_text", version=APP_VERSION))
@@ -2483,7 +2636,7 @@ class MainWindow(QMainWindow):
     def _suggest_export_filename(self, extension: str) -> str:
         suffix = extension.lower().lstrip(".")
         kind = "Report" if suffix == "docx" else "Export"
-        return clean_oudex_filename(kind, suffix)
+        return clean_oudex_filename(kind, suffix, project=self.project.name)
 
     def refresh_forms(self) -> None:
         available_refs = self.repo.fetch_available_refs()
@@ -2699,7 +2852,7 @@ class MainWindow(QMainWindow):
 
     def _export(self, exporter: Callable[..., None], path: str) -> None:
         try:
-            exporter(self.repo, path, self.translator)
+            exporter(self.repo, path, self.translator, self.project.name)
         except Exception as exc:
             logger.exception("Export failed")
             # xlsxwriter wraps the PermissionError raised when the file is open in Excel
@@ -2730,7 +2883,7 @@ class MainWindow(QMainWindow):
         try:
             if self._telemetry_timer is not None:
                 self._telemetry_timer.stop()
-            telemetry.send_shutdown_event(self.repo.db_path)
+            telemetry.send_shutdown_event(self.projects.main_db_path)
         except Exception:
             pass
         self.repo.close()
@@ -2756,12 +2909,14 @@ def install_qt_translation(language: str) -> None:
 
 
 def run() -> None:
+    size = display.prepare()
     app = QApplication.instance() or QApplication([])
+    display.forget()
     app.setApplicationName(APP_TITLE)
     app.setOrganizationName(APP_ORG)
     app.setStyle("Fusion")
     log_path = setup_logging(Path(get_db_path()).parent)
-    logger.info("Oudex Flow %s started", APP_VERSION)
+    logger.info("Oudex Flow %s started, display %s %%", APP_VERSION, size)
     window = MainWindow()
     install_qt_translation(window.translator.language)
     install_exception_hooks(

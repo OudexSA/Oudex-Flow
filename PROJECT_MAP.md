@@ -230,6 +230,8 @@ Do not reintroduce old names such as `Backup_yyyyMMdd.db` or `Oudex_DossierFlow_
 
 ## 13. Data Safety
 
+- `projects.py`: one database per project. The main one stays beside `oudex_flow.log`; the others are in `Projects/<folder>`, each with its `Backups` and its `update_state.json`. The manifest may publish theirs in `oudex_dossierflow.projects.<NAME>.data_db_only`; without that, a project receives nothing, and never the database of the main one. Device tracking always uses the folder of the main project.
+- `display.py`: the size of the interface in percent, automatic on small screens. It is given to Qt before `QApplication` exists, so a change starts the program again.
 - `backups.py`: a daily backup at startup (30 kept) and a safety backup before each deletion, restore or reset (50 kept for each reason), in `Backups` beside the database. When the safety backup fails, the action does not take place.
 - A database is checked (integrity, expected tables) before it replaces the active one.
 - `diagnostics.py`: unexpected errors go to `oudex_flow.log` in the data folder.

@@ -333,14 +333,18 @@ def _row_height(spec: ExportSheetSpec, row: list[str]) -> int:
     return 16 * max(1, lines)
 
 
-def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translator) -> None:
+def _title(translator: Translator, project: str) -> str:
+    return translator.t("app_title") + (f" - {project}" if project else "")
+
+
+def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translator, project: str = "") -> None:
     specs = _build_sheet_specs(repo, translator)
 
     workbook = xlsxwriter.Workbook(path)
     try:
         workbook.set_properties(
             {
-                "title": translator.t("app_title"),
+                "title": _title(translator, project),
                 "author": DEVELOPER_NAME,
                 "company": "Oudex",
             }
@@ -393,11 +397,11 @@ def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translat
         workbook.close()
 
 
-def export_to_word(repo: DossierFlowRepository, path: str, translator: Translator) -> None:
+def export_to_word(repo: DossierFlowRepository, path: str, translator: Translator, project: str = "") -> None:
     document = Document()
     document.core_properties.author = DEVELOPER_NAME
     document.core_properties.last_modified_by = DEVELOPER_NAME
-    document.core_properties.title = translator.t("app_title")
+    document.core_properties.title = _title(translator, project)
 
     section = document.sections[0]
     section.orientation = WD_ORIENT.LANDSCAPE
@@ -408,7 +412,7 @@ def export_to_word(repo: DossierFlowRepository, path: str, translator: Translato
     normal_style.font.name = "Calibri"
     normal_style.font.size = Pt(10)
 
-    heading = document.add_heading(translator.t("app_title"), 0)
+    heading = document.add_heading(_title(translator, project), 0)
     heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
     heading.runs[0].font.color.rgb = RGBColor(15, 31, 58)
 

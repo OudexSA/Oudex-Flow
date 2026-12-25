@@ -182,8 +182,17 @@ def manifest_product_section(manifest: dict[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
-def manifest_database_info(manifest: dict[str, Any] | None) -> dict[str, Any]:
+def manifest_database_info(manifest: dict[str, Any] | None, project: str = "") -> dict[str, Any]:
+    """The published database of a project (see projects.py), by its name; without a name, of the main one.
+
+    The others are in ``projects``: {"NAME": {"data_db_only": {...}}}. They never receive the main one.
+    """
     section = manifest_product_section(manifest)
+    if project:
+        others = section.get("projects")
+        others = others if isinstance(others, dict) else {}
+        section = next((info for name, info in others.items() if name.strip().casefold() == project.casefold()), None)
+        section = section if isinstance(section, dict) else {}
     for key in ("data_db_only", "database", "data"):
         info = section.get(key)
         if isinstance(info, dict) and info:
@@ -224,7 +233,6 @@ def github_app_info(repository: str) -> dict[str, Any]:
                 "url": url,
                 "filename": filename,
                 "sha256": digest.removeprefix("sha256:"),
-                "notes": str(release.get("body") or "").strip(),
             }
     return {}
 
@@ -241,6 +249,7 @@ def check_updates(
     *,
     local_app_version: str = APP_VERSION,
     base_dir: str | os.PathLike[str] | None = None,
+    project: str = "",
 ) -> dict[str, Any]:
     url = update_manifest_url(base_dir)
     state = load_update_state(db_path)
@@ -268,7 +277,7 @@ def check_updates(
     app_info = manifest_app_info(manifest)
     if is_newer_version(released.get("version"), app_info.get("version")):
         app_info = released
-    data_info = manifest_database_info(manifest)
+    data_info = manifest_database_info(manifest, project)
     app_configured = _has_downloadable_file(app_info)
     data_configured = _has_downloadable_file(data_info)
 

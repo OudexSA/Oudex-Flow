@@ -107,7 +107,7 @@ def file_timestamp(now: datetime | None = None, *, seconds: bool = False) -> str
     return value.strftime("%Y-%m-%d_%H-%M-%S" if seconds else "%Y-%m-%d_%H-%M")
 
 
-def clean_oudex_filename(kind: str, extension: str, now: datetime | None = None) -> str:
+def clean_oudex_filename(kind: str, extension: str, now: datetime | None = None, project: str = "") -> str:
     clean_ext = str(extension or "").strip().lower().lstrip(".")
     if not clean_ext:
         clean_ext = "dat"
@@ -119,7 +119,8 @@ def clean_oudex_filename(kind: str, extension: str, now: datetime | None = None)
         title = "État équipement"
     else:
         title = str(kind or "Export Oudex Flow").strip() or "Export Oudex Flow"
-    return f"{title} {export_date}.{clean_ext}"
+    project = " ".join(re.sub(r'[<>:"/\\|?*]', " ", project).split())
+    return f"{title} {project + ' ' if project else ''}{export_date}.{clean_ext}"
 
 
 def make_status_icon(color: str, size: int = 16) -> QIcon:

@@ -70,6 +70,21 @@ A new version is installed over the old one: the data stay in place.
 
 > tip: The buttons (5) are also in the menu of the right mouse button. A double click on a row opens the most useful window for its status.
 
+## Several projects
+
+The button [[project]], above the toolbar, shows the project in use. Each project has its own articles, files, containers and backups: what you do in one changes nothing in the others.
+
+1. Click the button, then [[project_new]].
+2. The first time, name the project that holds your present data, for example NORD.
+3. Give the name of the new project, for example SUD. It opens, empty.
+4. To go back, click the button and choose the other project.
+
+> important: Look at the name of the project before you restore a backup or empty the database: only that project is replaced.
+
+## Display size
+
+On a small screen, open the menu [[settings]], [[display_size]], and choose a percentage. [[display_automatic]] does it by itself.
+
 # {#catalog} The catalog of articles
 
 Every article must be in the catalog before its file can be submitted.
@@ -266,4 +281,5 @@ In the version prepared for an organisation, the program can send the name of th
 | A report cannot be written | Close it in Excel or Word, then export again |
 | The update failed | Check the connection, then click [[drive_check_updates]] |
 | Data disappeared after a mistake | Restore the last safety backup: {ref:data} |
+| The window is too large for the screen | Menu [[settings]], [[display_size]]: choose a smaller percentage |
 | An unexpected error | Menu [[help_menu]], [[open_log]]: the file `oudex_flow.log` tells what happened |

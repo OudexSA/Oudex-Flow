@@ -70,6 +70,21 @@ Une nouvelle version s’installe par-dessus l’ancienne : les données restent
 
 > tip: Les boutons (5) sont aussi dans le menu du clic droit. Un double-clic sur une ligne ouvre la fenêtre la plus utile pour son état.
 
+## Plusieurs projets
+
+Le bouton [[project]], au-dessus de la barre d’outils, montre le projet en cours. Chaque projet a ses articles, ses dossiers, ses conteneurs et ses sauvegardes : ce que vous faites dans l’un ne change rien aux autres.
+
+1. Cliquez sur le bouton, puis sur [[project_new]].
+2. La première fois, nommez le projet qui contient vos données actuelles, par exemple NORD.
+3. Donnez le nom du nouveau projet, par exemple SUD. Il s’ouvre, vide.
+4. Pour revenir, cliquez sur le bouton et choisissez l’autre projet.
+
+> important: Regardez le nom du projet avant de restaurer une sauvegarde ou de vider la base : seul ce projet est remplacé.
+
+## Taille d'affichage
+
+Sur un petit écran, ouvrez le menu [[settings]], [[display_size]], et choisissez un pourcentage. [[display_automatic]] le fait tout seul.
+
 # {#catalog} Le catalogue des articles
 
 Un article doit être dans le catalogue avant l’envoi de son dossier.
@@ -266,4 +281,5 @@ Dans la version préparée pour une organisation, le programme peut envoyer le n
 | Un rapport ne peut pas être écrit | Fermez-le dans Excel ou Word, puis exportez de nouveau |
 | La mise à jour a échoué | Vérifiez la connexion, puis cliquez sur [[drive_check_updates]] |
 | Des données ont disparu après une erreur | Restaurez la dernière sauvegarde de sécurité : {ref:data} |
+| La fenêtre est trop grande pour l’écran | Menu [[settings]], [[display_size]] : choisissez un pourcentage plus petit |
 | Une erreur inattendue | Menu [[help_menu]], [[open_log]] : le fichier `oudex_flow.log` dit ce qui s’est passé |
