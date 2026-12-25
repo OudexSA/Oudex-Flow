@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 — 2026-12-25
+
+- An organisation that publishes the databases of several projects can give each one an access word. The program shows these projects, asks the word of a project the first time it is opened on a computer, and never again. A computer only receives the databases of the projects it has opened.
+
 ## 1.0.0 — 2026-12-25
 
 - The version numbers start again from 1.0.0. This version comes after 4.5.2, whose program offers it by itself, as 4.5.3.

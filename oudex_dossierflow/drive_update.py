@@ -15,9 +15,10 @@ import urllib.request
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 from urllib.parse import urlencode, urljoin
 
+from . import projects
 from .constants import APP_TITLE, APP_VERSION
 from .utils import resource_path
 
@@ -186,17 +187,40 @@ def manifest_product_section(manifest: dict[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
-def manifest_database_info(manifest: dict[str, Any] | None, project: str = "") -> dict[str, Any]:
-    """The published database of a project (see projects.py), by its name; without a name, of the main one.
+def _same_name(first: str, second: str) -> bool:
+    return first.strip().casefold() == second.strip().casefold()
 
-    The others are in ``projects``: {"NAME": {"data_db_only": {...}}}. They never receive the main one.
+
+def published_projects(manifest: dict[str, Any] | None) -> dict[str, str]:
+    """The projects of the organisation, the main one first, each with its word as words are kept (see projects.py).
+
+    Empty while the manifest has a single project. The words keep a project out of the way of those it does not
+    concern. They protect nothing: whoever reads the manifest also has the links of the databases.
     """
     section = manifest_product_section(manifest)
-    if project:
-        others = section.get("projects")
-        others = others if isinstance(others, dict) else {}
-        section = next((info for name, info in others.items() if name.strip().casefold() == project.casefold()), None)
-        section = section if isinstance(section, dict) else {}
+    main, others = str(section.get("main_project") or "").strip(), section.get("projects")
+    if not main or not isinstance(others, dict) or not others:
+        return {}
+    found = {main: section.get("main_password")}
+    found.update({name.strip(): info.get("password") for name, info in others.items() if isinstance(info, dict)})
+    return {name: projects.word_mark(str(word or "")) for name, word in found.items()}
+
+
+def manifest_database_info(manifest: dict[str, Any] | None, project: str = "", *, main: bool = False) -> dict[str, Any]:
+    """The published database of a project (see projects.py), by its name; without a name, of the main one.
+
+    The others are in ``projects``: {"NAME": {"data_db_only": {...}}}, and ``main_project`` names the main one.
+    ``main`` is for the main project of this computer: with a name that is not published, it stays the main one.
+    Any other project with such a name receives nothing.
+    """
+    section = manifest_product_section(manifest)
+    others = section.get("projects")
+    others = others if isinstance(others, dict) else {}
+    own = next((info for name, info in others.items() if project and _same_name(name, project)), None)
+    if own is not None:
+        section = own if isinstance(own, dict) else {}
+    elif project and not main and not _same_name(str(section.get("main_project") or ""), project):
+        return {}
     for key in ("data_db_only", "database", "data"):
         info = section.get(key)
         if isinstance(info, dict) and info:
@@ -266,6 +290,8 @@ def check_updates(
     local_app_version: str = APP_VERSION,
     base_dir: str | os.PathLike[str] | None = None,
     project: str = "",
+    main: bool = False,
+    opened: Collection[str] = (),
 ) -> dict[str, Any]:
     url = update_manifest_url(base_dir)
     state = load_update_state(db_path)
@@ -293,7 +319,9 @@ def check_updates(
     app_info = manifest_app_info(manifest)
     if is_newer_version(released.get("version"), app_info.get("version")):
         app_info = released
-    data_info = manifest_database_info(manifest, project)
+    published = published_projects(manifest)
+    locked = projects.is_locked(published, opened, project, main=main)
+    data_info = {} if locked else manifest_database_info(manifest, project, main=main)
     app_configured = _has_downloadable_file(app_info)
     data_configured = _has_downloadable_file(data_info)
 
@@ -334,6 +362,8 @@ def check_updates(
         "latest_app_version": remote_app_version,
         "latest_data_version": remote_data_version,
         "notes": "\n".join(notes),
+        "published_projects": published if manifest else None,   # None: unknown, the manifest was not read
+        "locked": locked,
     }
 
 

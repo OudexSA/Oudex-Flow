@@ -408,6 +408,52 @@ class ProjectTests(RepoTestCase):
         self.assertEqual(drive_update.manifest_database_info(manifest, "SUD"), own)
         self.assertEqual(drive_update.manifest_database_info(manifest), main)
 
+    MANIFEST = {
+        "oudex_flow": {
+            "main_project": "NORD",
+            "main_password": "wordnord",
+            "data_db_only": {"version": "2026-01-01", "drive_file_id": "N" * 30},
+            "projects": {"SUD": {"password": "wordsud", "data_db_only": {"version": "2026-01-02", "drive_file_id": "S" * 30}}},
+        }
+    }
+
+    def offered(self, manifest: dict, **scope) -> str:
+        with (
+            patch.object(drive_update, "update_manifest_url", return_value="https://example.test"),
+            patch.object(drive_update, "github_repository", return_value=""),
+            patch.object(drive_update, "fetch_json", return_value=manifest),
+        ):
+            result = drive_update.check_updates(self.db_path, **scope)
+        return str(result["data_info"].get("drive_file_id", ""))[:1] if result["data_update"] else ""
+
+    def test_a_project_receives_the_database_of_its_name_once_it_is_open(self) -> None:
+        both = ["nord", "sud"]
+        for name, main, opened, expected in (
+            ("", True, [], ""), ("", True, ["sud"], ""), ("", True, ["nord"], "N"), ("Old name", True, both, "N"),
+            ("Sud", True, both, "S"), ("sud", False, ["sud"], "S"), ("SUD", False, ["nord"], ""),
+            ("Nord", False, both, "N"), ("Other", False, both, ""),
+        ):
+            with self.subTest(name=name, main=main, opened=opened):
+                self.assertEqual(self.offered(self.MANIFEST, project=name, main=main, opened=opened), expected)
+
+    def test_a_manifest_without_words_works_as_before(self) -> None:
+        section = {key: value for key, value in self.MANIFEST["oudex_flow"].items() if not key.startswith("main_")}
+        self.assertEqual(drive_update.published_projects({"oudex_flow": section}), {})
+        self.assertEqual(self.offered({"oudex_flow": section}, main=True), "N")
+
+    def test_a_word_opens_its_project_for_good(self) -> None:
+        nord, sud = projects.Project(projects.MAIN, "Any name"), projects.Project("01_Sud", "Sud")
+        self.assertFalse(self.list.is_locked(nord))
+        self.list.set_published(drive_update.published_projects(self.MANIFEST))
+        self.assertNotIn("wordnord", self.list.file.read_text(encoding="utf-8"))
+        for word in ("", "wordsud", "word"):
+            self.assertFalse(self.list.open_with("NORD", word))
+        self.assertTrue(self.list.open_with("NORD", " Word Nord "))
+        again = projects.ProjectList(self.db_path)
+        self.assertEqual((again.is_locked(nord), again.is_locked(sud)), (False, True))
+        again.set_published({**again.published, "NORD": projects.word_mark("changed")})
+        self.assertFalse(again.is_locked(nord))
+
 
 class TranslationTests(unittest.TestCase):
     def test_every_icon_exists(self) -> None:
@@ -483,6 +529,73 @@ class MainWindowTests(RepoTestCase):
         self.assertNotEqual(Path(self.window.repo.db_path).parent, self.folder)
         self.assertEqual(self.window.projects.current().key, key)
 
+    def publish_projects(self) -> None:
+        self.window.projects.set_published(drive_update.published_projects(ProjectTests.MANIFEST))
+        self.window._refresh_projects()
+
+    def answer(self, *words: str, choice: str = ""):
+        """Type these words in the next project dialogs."""
+        self.asked = []
+
+        def run(dialog) -> int:
+            self.asked.append([item.name for item in dialog.choices])
+            if choice:
+                dialog.list.setCurrentIndex(self.asked[-1].index(choice))
+            for word in words:
+                dialog.word.setText(word)
+                dialog.accept()
+                if dialog.result():
+                    return 1
+                self.assertTrue(dialog.message.text())
+            return 0
+
+        return patch.object(ui.ProjectDialog, "exec", run)
+
+    def test_old_data_need_the_word_too_and_are_never_relabelled(self) -> None:
+        self.assertFalse(self.window.ask_first_project())
+        self.publish_projects()
+        with self.answer("bad", "wordsud", choice="SUD"):
+            self.assertTrue(self.window.ask_first_project())
+        self.assertEqual(self.asked, [["NORD", "SUD"]])
+        self.assertEqual((self.window.project.name, self.codes()), ("SUD", []))
+        main = self.window.projects.items()[0]
+        with self.answer("wordsud"):
+            self.window.open_project(main)
+        self.assertEqual(self.window.project.name, "SUD")
+        with self.answer("wordnord"):
+            self.window.open_project(main)
+        self.assertEqual((self.window.project.name, self.codes()), ("NORD", ["1", "2", "10"]))
+        with self.answer():
+            self.window.open_project(self.window.projects.items()[1])
+            self.assertFalse(self.window.ask_first_project())
+        self.assertEqual((self.window.project.name, self.asked), ("SUD", []))
+
+    def test_an_empty_computer_becomes_the_chosen_project(self) -> None:
+        self.publish_projects()
+        with patch.object(self.window.repo, "is_empty", return_value=True), self.answer("wordsud", choice="SUD"):
+            self.assertTrue(self.window.ask_first_project())
+        self.assertEqual([(item.key, item.name) for item in self.window.projects.items()], [(projects.MAIN, "SUD")])
+        self.assertEqual(self.window._absent_projects(), ["NORD"])
+
+    def test_without_the_word_the_program_closes_and_nothing_changes(self) -> None:
+        self.publish_projects()
+        self.window.show()
+        with self.answer("bad"):
+            self.assertTrue(self.window.ask_first_project())
+        ui.QApplication.processEvents()
+        self.assertFalse(self.window.isVisible())
+        self.assertEqual((self.window.projects.opened, [item.key for item in self.window.projects.items()]), ([], [projects.MAIN]))
+
+    def test_a_name_typed_by_hand_does_not_avoid_the_word(self) -> None:
+        self.publish_projects()
+        with self.answer("wordnord"):
+            self.window.ask_first_project()
+        with self.answer("bad"):
+            self.add_project("sud")
+            with patch.object(self.window, "_ask_project_name", lambda *_args: "SUD"):
+                self.window.rename_project()
+        self.assertEqual([item.name for item in self.window.projects.items()], ["NORD"])
+
     def test_a_project_that_does_not_open_leaves_the_present_one(self) -> None:
         self.add_project("NORD", "SUD")
         self.window.switch_project(projects.MAIN)
@@ -506,7 +619,7 @@ class MainWindowTests(RepoTestCase):
             def isRunning(self) -> bool:
                 return True
 
-        def check(_path, project=""):
+        def check(_path, project="", main=False, opened=()):
             asked.append(project)
             return {"status": "available", "data_update": True}
 
@@ -526,7 +639,7 @@ class MainWindowTests(RepoTestCase):
             tasks[0]._run()   # asked for NORD, answered now
             self.assertEqual(dialogs, [])
             tasks[1]._run()   # asked again, for SUD
-        self.assertEqual((asked, dialogs), (["", "SUD"], ["SUD"]))
+        self.assertEqual((asked, dialogs), (["NORD", "SUD"], ["SUD"]))
 
     def test_refresh_keeps_selection(self) -> None:
         self.table.setCurrentCell(1, 0)

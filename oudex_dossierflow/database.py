@@ -542,6 +542,10 @@ class DossierFlowRepository:
                 ),
             )
 
+    def is_empty(self) -> bool:
+        """No article and no sheet was ever entered."""
+        return not self.conn.execute("SELECT EXISTS(SELECT 1 FROM ref) OR EXISTS(SELECT 1 FROM fiches)").fetchone()[0]
+
     def backup_database(self, destination: str) -> None:
         """Write a consistent copy; an existing destination is only replaced on success."""
         self.commit()

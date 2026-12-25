@@ -152,9 +152,9 @@ def select_or_add(combo: QComboBox, text: str) -> None:
     combo.setCurrentText(text)
 
 
-def published_name(project: projects.Project) -> str:
-    """The name to look for in the update manifest; nothing for the main project."""
-    return "" if project.key == projects.MAIN else project.name
+def update_scope(project: projects.Project, known: projects.ProjectList) -> dict[str, Any]:
+    """What the update check must know to offer the database of this project only, once it is open."""
+    return {"project": project.name, "main": project.key == projects.MAIN, "opened": known.opened}
 
 
 def for_project(translator: Translator, project: projects.Project, message: str) -> str:
@@ -1317,11 +1317,13 @@ class DriveDatabaseUpdateDialog(QDialog):
         initial_result: dict[str, Any] | None = None,
         startup_prompt: bool = False,
         project: projects.Project = projects.Project(projects.MAIN, ""),
+        scope: dict[str, Any] | None = None,
         device_db_path: str = "",
     ) -> None:
         super().__init__(parent)
         self.repo = repo
         self.project = project
+        self.scope = scope or {}
         self.device_db_path = device_db_path or repo.db_path   # the program and its tracking belong to no project
         self.translator = translator
         self.remote_app_info: dict[str, Any] = {}
@@ -1595,7 +1597,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.notes_value.setText("")
         self._run_task(
             self.t("drive_checking"),
-            lambda _progress: drive_update.check_updates(self.repo.db_path, project=published_name(self.project)),
+            lambda _progress: drive_update.check_updates(self.repo.db_path, **self.scope),
             lambda result: self.apply_update_result(result, notify=True),
             indeterminate=True,
         )
@@ -1744,6 +1746,65 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.accept()
 
 
+class ProjectDialog(QDialog):
+    """Choose a project and give its word, asked once for each project on a computer."""
+
+    def __init__(
+        self,
+        known: projects.ProjectList,
+        translator: Translator,
+        choices: list[projects.Project],
+        parent: QWidget | None = None,
+        *,
+        first: bool = False,
+    ) -> None:
+        super().__init__(parent)
+        self.known, self.choices, self.t = known, choices, translator.t
+        self.setWindowTitle(self.t("project_choose_title"))
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if translator.language == "ar" else Qt.LayoutDirection.LeftToRight)
+        self.setMinimumWidth(380)
+        self.list = QComboBox()
+        self.list.addItems([item.name for item in choices])
+        self.word = QLineEdit()
+        self.word.setPlaceholderText(self.t("project_word"))
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        buttons = QDialogButtonBox()
+        accept = buttons.addButton(self.t("project_open"), QDialogButtonBox.ButtonRole.AcceptRole)
+        if first:
+            buttons.addButton(self.t("project_quit"), QDialogButtonBox.ButtonRole.RejectRole)
+        else:
+            buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        accept.setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        question = QLabel(self.t("project_choose"))
+        question.setWordWrap(True)
+        for widget in (question, self.list, self.word, self.message, buttons):
+            layout.addWidget(widget)
+        self.list.currentIndexChanged.connect(self._show_choice)
+        self._show_choice()
+
+    def project(self) -> projects.Project:
+        return self.choices[self.list.currentIndex()]
+
+    def _show_choice(self) -> None:
+        self.message.clear()
+        self.word.clear()
+        self.word.setVisible(self.known.is_locked(self.project()))
+        self.word.setFocus()
+
+    def accept(self) -> None:
+        project = self.project()
+        if self.known.is_locked(project) and not self.known.open_with(self.known.published_name(project), self.word.text()):
+            self.message.setText(self.t("project_word_wrong"))
+            self.word.selectAll()
+            self.word.setFocus()
+            return
+        super().accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1751,6 +1812,7 @@ class MainWindow(QMainWindow):
         self.translator = Translator(str(self.settings.value("language", "ar")))
         self.projects = projects.ProjectList(get_db_path())
         self.project = self.projects.current()
+        self._asking_project = False
         self.repo = self._open_project_database()
         self.status_icons = {key: make_status_icon(color) for key, color in STATUS_ICONS.items()}
         self.tables: dict[str, DataTable] = {}
@@ -1766,6 +1828,7 @@ class MainWindow(QMainWindow):
         self.resize(1600, 960)
         self.setup_ui()
         self.apply_language()
+        QTimer.singleShot(0, self.ask_first_project)
         QTimer.singleShot(300, self.run_daily_backup)
         QTimer.singleShot(900, self.check_drive_updates_on_startup)
         QTimer.singleShot(1800, self.start_device_telemetry)
@@ -2260,7 +2323,11 @@ class MainWindow(QMainWindow):
             action = self.project_menu.addAction(self._project_label(item).replace("&", "&&"))
             action.setCheckable(True)
             action.setChecked(item.key == self.project.key)
-            action.triggered.connect(lambda _checked=False, key=item.key: self.switch_project(key))
+            action.triggered.connect(lambda _checked=False, chosen=item: self.open_project(chosen))
+        for name in self._absent_projects():
+            action = self.project_menu.addAction(name.replace("&", "&&"))
+            action.setCheckable(True)
+            action.triggered.connect(lambda _checked=False, chosen=projects.Project("", name): self.open_project(chosen))
         self.project_menu.addSeparator()
         self.project_menu.addAction(icon("create"), self.t("project_new"), self.create_project)
         self.project_menu.addAction(icon("edit"), self.t("project_rename"), self.rename_project)
@@ -2268,6 +2335,69 @@ class MainWindow(QMainWindow):
     def _ask_project_name(self, title: str, question: str, name: str = "") -> str:
         text, accepted = QInputDialog.getText(self, title, question, text=name)
         return text if accepted else ""
+
+    def _absent_projects(self) -> list[str]:
+        """The projects of the organisation that this computer does not have yet."""
+        present = {self.projects.published_name(item) for item in self.projects.items()}
+        return [name for name in self.projects.published if name not in present]
+
+    def _has_word(self, name: str) -> bool:
+        """Is this published project open here? Otherwise ask its word, once for all."""
+        if not projects.is_locked(self.projects.published, self.projects.opened, name, main=False):
+            return True
+        return bool(ProjectDialog(self.projects, self.translator, [projects.Project("", name)], self).exec())
+
+    def open_project(self, project: projects.Project) -> None:
+        """Open a project of the menu. Without a key, this computer does not have it yet."""
+        name = self.projects.published_name(project)
+        if project.key != self.project.key and name and not self._has_word(name):
+            self._refresh_projects()   # the click has moved the mark of the menu
+            return
+        try:
+            key = project.key or self.projects.create(project.name)
+        except (OSError, ValueError) as exc:
+            self._project_error(exc)
+            return
+        self.switch_project(key)
+
+    def ask_first_project(self) -> bool:
+        """While the present project is closed by a word, ask which one to open; without an answer, quit."""
+        if self._asking_project or not self.projects.is_locked(self.project):
+            return self._asking_project
+        if QApplication.activeModalWidget() is not None:   # a sheet being typed belongs to the open database
+            QTimer.singleShot(1000, self.ask_first_project)
+            return True
+        self._asking_project, leaving = True, False
+        try:
+            main = self.projects.items()[0]
+            unused = not main.name and self.project.key == main.key and self.repo.is_empty()
+            if unused:   # a new computer: its main project becomes the chosen one
+                choices = [projects.Project("", name) for name in self.projects.published]
+            else:
+                if not main.name:
+                    self.projects.rename(main.key, self.projects.published_name(main))
+                choices = [*self.projects.items(), *(projects.Project("", name) for name in self._absent_projects())]
+            dialog = ProjectDialog(self.projects, self.translator, choices, self, first=True)
+            if not dialog.exec():
+                leaving = True   # and no second question before the window is closed
+                QTimer.singleShot(0, self.close)
+                return True
+            chosen = dialog.project()
+            if unused:
+                self.projects.rename(main.key, chosen.name)
+                chosen = self.projects.items()[0]
+            key = chosen.key or self.projects.create(chosen.name)
+            if key == self.project.key:
+                self.project = self.projects.current()
+                self._refresh_projects()
+                self.check_drive_updates_on_startup()
+            else:
+                self.switch_project(key)
+        except (OSError, ValueError) as exc:
+            self._project_error(exc)
+        finally:
+            self._asking_project = leaving
+        return True
 
     def _project_error(self, exc: Exception) -> None:
         logger.warning("Project not changed", exc_info=True)
@@ -2284,7 +2414,8 @@ class MainWindow(QMainWindow):
                 self.project = self.projects.current()
                 self._refresh_projects()
             name = self._ask_project_name(self.t("project_new"), self.t("project_name"))
-            if not name:
+            published = projects.published_name(self.projects.published, name, main=False)
+            if not name or (published and not self._has_word(published)):
                 return
             key = self.projects.create(name)
         except (OSError, ValueError) as exc:
@@ -2294,7 +2425,8 @@ class MainWindow(QMainWindow):
 
     def rename_project(self) -> None:
         name = self._ask_project_name(self.t("project_rename"), self.t("project_name"), self.project.name)
-        if not name:
+        published = projects.published_name(self.projects.published, name, main=False)
+        if not name or (published and not self._has_word(published)):
             return
         try:
             self.projects.rename(self.project.key, name)
@@ -2496,7 +2628,7 @@ class MainWindow(QMainWindow):
         task.start()
 
     def open_drive_update_dialog(self) -> None:
-        dialog = DriveDatabaseUpdateDialog(self.repo, self.translator, self, project=self.project, device_db_path=self.projects.main_db_path)
+        dialog = DriveDatabaseUpdateDialog(self.repo, self.translator, self, project=self.project, scope=update_scope(self.project, self.projects), device_db_path=self.projects.main_db_path)
         QTimer.singleShot(0, dialog.check_updates)
         if dialog.exec():
             self.refresh_all()
@@ -2528,8 +2660,8 @@ class MainWindow(QMainWindow):
     def check_drive_updates_on_startup(self) -> None:
         if self._startup_update_thread is not None and self._startup_update_thread.isRunning():
             return
-        project, db_path = self.project, self.repo.db_path
-        thread = BackgroundTask(lambda _progress: drive_update.check_updates(db_path, project=published_name(project)), self)
+        project, db_path, scope = self.project, self.repo.db_path, update_scope(self.project, self.projects)
+        thread = BackgroundTask(lambda _progress: drive_update.check_updates(db_path, **scope), self)
         self._startup_update_thread = thread
 
         def _success(result: dict[str, Any]) -> None:
@@ -2537,6 +2669,11 @@ class MainWindow(QMainWindow):
             if project != self.project:   # the answer is about the database of another project
                 self.check_drive_updates_on_startup()
                 return
+            if result.get("published_projects") is not None:
+                self.projects.set_published(result["published_projects"])
+                self._refresh_projects()
+            if self.ask_first_project():
+                return   # the choice has started another check
             if str(result.get("status") or "") != "available":
                 return
             try:
@@ -2557,6 +2694,7 @@ class MainWindow(QMainWindow):
                 initial_result=result,
                 startup_prompt=True,
                 project=self.project,
+                scope=update_scope(self.project, self.projects),
                 device_db_path=self.projects.main_db_path,
             )
             if dialog.exec():
