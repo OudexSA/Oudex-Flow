@@ -1,37 +1,40 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 import xlsxwriter
 from docx import Document
 from docx.enum.section import WD_ORIENT
-from docx.enum.table import WD_TABLE_DIRECTION
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_DIRECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls
+from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
 
+from .constants import STATUS_ICONS
 from .database import DossierFlowRepository
-from .drive_update import contact_details
 from .i18n import Translator
-from .utils import coalesce_text, date_db_to_display, fn_sort_key, natural_key
+from .utils import coalesce_text, date_db_to_display, fn_sort_key, natural_key, resource_path
 
 
-DEVELOPER_NAME = "Soheyb Aouadi"
+# The colours of the icon, on paper.
+NAVY, BLUE, BAND, LINE = "#14304F", "#1F7FD1", "#EEF5FC", "#C3D3E4"
+LOGO = "assets/logo.png"
 
 
 @dataclass
 class ExportSheetSpec:
-    name: str
+    name: str    # of the sheet, in Excel
+    title: str   # above the table, in Word
     headers: list[str]
     rows: list[list[str]]
-    widths: list[float]
-    header_bg: str = "#011F3A"
+    accent: str = BLUE   # of the state, as in the window
     center_columns: tuple[int, ...] = ()
     merge_columns: tuple[int, ...] = ()
     date_columns: tuple[int, ...] = ()
+    status_columns: tuple[int, ...] = ()
     merge_groups: list[tuple[int, int]] = field(default_factory=list)
 
 
@@ -252,52 +255,59 @@ def _build_sheet_specs(repo: DossierFlowRepository, translator: Translator) -> l
     return [
         ExportSheetSpec(
             name=translator.t("sheet_ref"),
+            title=translator.t("title_ref"),
             headers=generic_header,
             rows=ref_rows,
-            widths=[10, 92, 24],
             center_columns=(0,),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_not_submitted_export"),
+            title=translator.t("title_not_submitted_export"),
+            accent=STATUS_ICONS["non"],
             headers=generic_header,
             rows=not_submitted_rows,
-            widths=[10, 92, 24],
             center_columns=(0,),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_in_progress_export"),
+            title=translator.t("title_in_progress_export"),
+            accent=STATUS_ICONS["encours"],
             headers=in_progress_header,
             rows=in_progress_rows,
-            widths=[10, 7, 48, 8, 13, 16],
             date_columns=(4,),
             center_columns=(0, 1, 3, 4, 5),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_not_ordered_export"),
+            title=translator.t("title_not_ordered_export"),
+            accent=STATUS_ICONS["non_cde"],
             headers=not_ordered_header,
             rows=not_ordered_rows,
-            widths=[10, 7, 48, 8, 13],
             date_columns=(4,),
             center_columns=(0, 1, 3, 4),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_ordered_export"),
+            title=translator.t("title_ordered_export"),
+            accent=STATUS_ICONS["cmd"],
             headers=ordered_header,
             rows=ordered_rows,
-            widths=[10, 7, 48, 8, 13, 13],
             date_columns=(4, 5),
             center_columns=(0, 1, 3, 4, 5),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_rejected_export"),
+            title=translator.t("title_rejected_export"),
+            accent=STATUS_ICONS["rej"],
             headers=rejected_header,
             rows=rejected_rows,
-            widths=[10, 7, 48, 8, 13, 30],
             date_columns=(4,),
             center_columns=(0, 1, 3, 4),
         ),
         ExportSheetSpec(
             name=translator.t("sheet_shipped_export"),
+            title=translator.t("title_shipped_export"),
+            accent=STATUS_ICONS["exp"],
             headers=[
                 translator.t("code_ref"),
                 translator.t("export_fn_short"),
@@ -311,11 +321,10 @@ def _build_sheet_specs(repo: DossierFlowRepository, translator: Translator) -> l
                 translator.t("export_status_header"),
             ],
             rows=shipped_rows,
-            widths=[10, 9, 41, 19, 16, 13, 13, 13, 13, 23],
-            header_bg="#4472C4",
             center_columns=(0, 1, 3, 4, 5, 6, 7, 8, 9),
             merge_columns=(0, 1, 2),
             date_columns=(5, 6, 7, 8),
+            status_columns=(9,),
             merge_groups=merge_groups,
         ),
     ]
@@ -328,9 +337,16 @@ def _iso_date(value: str) -> datetime | None:
         return None
 
 
-def _row_height(spec: ExportSheetSpec, row: list[str]) -> int:
-    lines = max((math.ceil(len(value) / width) for value, width in zip(row, spec.widths)), default=1)
-    return 16 * max(1, lines)
+def _on_one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _status_colors(translator: Translator) -> dict[str, str]:
+    return {
+        translator.t("export_status_delivered_site"): "#15803D",
+        translator.t("export_status_at_port"): "#B45309",
+        translator.t("export_status_in_transit"): "#6D28D9",
+    }
 
 
 def _title(translator: Translator, project: str) -> str:
@@ -345,97 +361,231 @@ def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translat
         workbook.set_properties(
             {
                 "title": _title(translator, project),
-                "author": DEVELOPER_NAME,
-                "company": "Oudex",
+                "author": translator.t("app_title"),   # nobody's name in a file that is given to others
             }
         )
-        base = {"border": 1, "valign": "vcenter", "text_wrap": True}
-        text_fmt = workbook.add_format(base)
-        center_fmt = workbook.add_format({**base, "align": "center"})
-        date_fmt = workbook.add_format({**base, "align": "center", "num_format": "dd/mm/yyyy"})
+        base = {"border": 1, "border_color": LINE, "valign": "vcenter"}   # one line for each row: the columns follow the text
+        formats: dict[tuple, Any] = {}
+
+        def cell_format(**properties: Any) -> Any:
+            key = tuple(sorted(properties.items()))
+            if key not in formats:
+                formats[key] = workbook.add_format({**base, **properties})
+            return formats[key]
+
+        band_fmt = workbook.add_format({"bg_color": BAND})
+        status_colors = _status_colors(translator)
+        printed_title = _title(translator, project).replace("&", "&&")
+        printed_date = f" {datetime.now():%d/%m/%Y}"   # the space ends the size of the font: "&925" would be size 925
 
         for spec in specs:
             worksheet = workbook.add_worksheet(spec.name[:31])
             if translator.is_rtl():
                 worksheet.right_to_left()
-            header_fmt = workbook.add_format(
-                {**base, "bold": True, "align": "center", "bg_color": spec.header_bg, "font_color": "white"}
+            worksheet.set_tab_color(spec.accent)
+            worksheet.hide_gridlines(2)
+            header_fmt = cell_format(
+                bold=True, align="center", bg_color=NAVY, font_color="white", border_color=NAVY, bottom=5, bottom_color=spec.accent
             )
+            # The logo and the title are for paper: in the sheet, the first row stays that of the headers.
+            sheet_title = spec.name.replace("&", "&&")
+            worksheet.set_header(f'&L&G&C&"Calibri,Bold"&14&K{NAVY[1:]}{printed_title} - {sheet_title}&R&9{printed_date}', {"image_left": resource_path(LOGO)})
+            worksheet.set_footer("&C&9&P / &N")
+            worksheet.set_margins(left=0.4, right=0.4, top=0.9, bottom=0.6)
 
             worksheet.freeze_panes(1, 0)
             worksheet.repeat_rows(0)
             worksheet.set_landscape()
             worksheet.set_paper(9)
             worksheet.fit_to_pages(1, 0)
-            worksheet.set_row(0, 30)
             for column_index, header in enumerate(spec.headers):
                 worksheet.write_string(0, column_index, header, header_fmt)
-                worksheet.set_column(column_index, column_index, spec.widths[column_index])
             if spec.rows and not spec.merge_groups:  # Excel cannot filter merged rows reliably
                 worksheet.autofilter(0, 0, len(spec.rows), len(spec.headers) - 1)
 
+            # Bands follow the rows when they are sorted. Merged rows cannot be sorted: there, one band for each sheet.
+            if spec.rows and not spec.merge_groups:
+                worksheet.conditional_format(
+                    1, 0, len(spec.rows), len(spec.headers) - 1, {"type": "formula", "criteria": "=MOD(ROW(),2)=1", "format": band_fmt}
+                )
             merged_rows = {row for start, end in spec.merge_groups for row in range(start, end + 1)}
+            following_rows = {row for start, end in spec.merge_groups for row in range(start + 1, end + 1)}
+            shades: list[dict[str, Any]] = []
+            number = 0
+            for row_index in range(len(spec.rows)):
+                number += row_index not in following_rows
+                shades.append({"bg_color": BAND} if spec.merge_groups and number % 2 == 0 else {})
+
             for row_index, row in enumerate(spec.rows):
-                worksheet.set_row(row_index + 1, _row_height(spec, row))
                 for column_index, value in enumerate(row):
                     if row_index in merged_rows and column_index in spec.merge_columns:
                         continue
+                    look = dict(shades[row_index])
+                    if column_index in spec.center_columns:
+                        look["align"] = "center"
+                    if column_index == 0:
+                        look.update(bold=True, font_color=NAVY)
+                    elif column_index in spec.status_columns and value in status_colors:
+                        look.update(bold=True, font_color=status_colors[value])
                     day = _iso_date(value) if column_index in spec.date_columns else None
                     if day:
-                        worksheet.write_datetime(row_index + 1, column_index, day, date_fmt)
+                        worksheet.write_datetime(row_index + 1, column_index, day, cell_format(**look, num_format="dd/mm/yyyy"))
                     else:
                         # write_string: text starting with "=" must never become a formula
-                        cell_fmt = center_fmt if column_index in spec.center_columns else text_fmt
-                        worksheet.write_string(row_index + 1, column_index, value, cell_fmt)
+                        worksheet.write_string(row_index + 1, column_index, _on_one_line(value), cell_format(**look))
 
             for start, end in spec.merge_groups:
                 for column_index in spec.merge_columns:
-                    merge_fmt = center_fmt if column_index in spec.center_columns else text_fmt
+                    look = dict(shades[start])
+                    if column_index in spec.center_columns:
+                        look["align"] = "center"
+                    if column_index == 0:
+                        look.update(bold=True, font_color=NAVY)
+                    merge_fmt = cell_format(**look)
                     worksheet.merge_range(start + 1, column_index, end + 1, column_index, "", merge_fmt)
-                    worksheet.write_string(start + 1, column_index, spec.rows[start][column_index], merge_fmt)
+                    worksheet.write_string(start + 1, column_index, _on_one_line(spec.rows[start][column_index]), merge_fmt)
+            worksheet.autofit()
     finally:
         workbook.close()
 
 
+def _rgb(color: str) -> RGBColor:
+    return RGBColor.from_string(color.lstrip("#").upper())
+
+
+def _shade(cell: Any, color: str) -> None:
+    shade = parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{color.lstrip("#")}"/>')
+    properties = cell._element.get_or_add_tcPr()
+    alignment = properties.find(qn("w:vAlign"))
+    if alignment is None:
+        properties.append(shade)
+    else:
+        alignment.addprevious(shade)
+
+
+def _table_lines(table: Any, color: str) -> None:
+    sides = "".join(
+        f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="{color.lstrip("#")}"/>'
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV")
+    )
+    look = table._tbl.tblPr.find(qn("w:tblLook"))   # the order of the elements counts: these come before it
+    look.addprevious(parse_xml(f'<w:tblBorders {nsdecls("w")}>{sides}</w:tblBorders>'))
+    margins = "".join(f'<w:{side} w:w="{size}" w:type="dxa"/>' for side, size in (("left", 57), ("right", 57)))
+    look.addprevious(parse_xml(f'<w:tblCellMar {nsdecls("w")}>{margins}</w:tblCellMar>'))
+
+
+def _word_layout(spec: ExportSheetSpec, usable: int) -> tuple[list[int], float]:
+    """The widths of the columns, and the size of the letters with which each row stays on one line.
+
+    Below 6 points nobody could read it: only a text that long goes to a second line.
+    """
+
+    def millimetres(text: str) -> float:   # Calibri 9, bold, and the margins of the cell
+        return 3.2 + sum(2.15 if letter.isupper() else 1.75 for letter in text)
+
+    columns = list(zip(*[[_on_one_line(value) for value in row] for row in [spec.headers, *spec.rows]]))
+    needs = [Mm(max(map(millimetres, column))) for column in columns]
+    room = min(1.0, usable / sum(needs))
+    return [int(need * room) for need in needs], max(6.0, int(9 * room * 2) / 2)
+
+
+def _add_field(paragraph: Any, name: str) -> None:
+    paragraph._p.append(parse_xml(f'<w:fldSimple {nsdecls("w")} w:instr="{name}"><w:r><w:t>1</w:t></w:r></w:fldSimple>'))
+
+
+def _right_to_left(paragraph: Any) -> None:
+    properties = paragraph._p.get_or_add_pPr()
+    spacing, bidi = properties.find(qn("w:spacing")), OxmlElement("w:bidi")
+    if spacing is None:
+        properties.append(bidi)
+    else:
+        spacing.addprevious(bidi)
+    for run in paragraph.runs:
+        run.font.rtl = True   # otherwise the brackets are turned
+
+
+def _word_table_title(document: Any, translator: Translator, text: str, accent: str) -> None:
+    """The title of a table, on a line of the colour of its state. It never stays alone at the end of a page."""
+    title = document.add_heading(text, level=1)
+    title.paragraph_format.space_before, title.paragraph_format.space_after = Pt(12), Pt(4)
+    title.paragraph_format.keep_with_next = True
+    line = parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="12" w:space="2" w:color="{accent.lstrip("#").upper()}"/></w:pBdr>')
+    title._p.pPr.find(qn("w:spacing")).addprevious(line)
+    font = title.runs[0].font
+    font.name, font.size, font.bold, font.cs_bold, font.color.rgb = "Calibri", Pt(14), True, True, _rgb(NAVY)
+    fonts = title.runs[0]._r.rPr.rFonts
+    fonts.set(qn("w:cs"), "Calibri")
+    size = OxmlElement("w:szCs")   # Arabic letters have their own size
+    size.set(qn("w:val"), "28")
+    title.runs[0]._r.rPr.find(qn("w:sz")).addnext(size)
+    if translator.is_rtl():
+        _right_to_left(title)
+
+
+def _word_page_frame(section: Any, translator: Translator, title: str) -> None:
+    """On each page: the logo, the title and the date above, the page number below."""
+    usable = section.page_width - section.left_margin - section.right_margin
+    top = section.header.add_table(1, 3, usable)
+    top.autofit = False
+    if translator.is_rtl():
+        top.table_direction = WD_TABLE_DIRECTION.RTL
+    parts = (Mm(14), usable - Mm(14) - Mm(50), Mm(50))
+    for column, cell, width in zip(top.columns, top.rows[0].cells, parts):
+        column.width = cell.width = width
+        _shade(cell, NAVY)
+        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    logo, name, day = (cell.paragraphs[0] for cell in top.rows[0].cells)
+    logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    logo.add_run().add_picture(resource_path(LOGO), height=Mm(9))
+    run = name.add_run(title)
+    run.font.size, run.font.bold, run.font.color.rgb = Pt(15), True, RGBColor(255, 255, 255)
+    day.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = day.add_run(f"{datetime.now():%d/%m/%Y %H:%M}")
+    run.font.color.rgb = RGBColor(255, 255, 255)
+    section.header.paragraphs[0]._p.getparent().remove(section.header.paragraphs[0]._p)
+    section.header.add_paragraph().paragraph_format.line_spacing = Pt(4)   # Word wants a paragraph after a table
+
+    bottom = section.footer.paragraphs[0]
+    bottom.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _add_field(bottom, "PAGE")
+    bottom.add_run(" / ")
+    _add_field(bottom, "NUMPAGES")
+
+
 def export_to_word(repo: DossierFlowRepository, path: str, translator: Translator, project: str = "") -> None:
     document = Document()
-    document.core_properties.author = DEVELOPER_NAME
-    document.core_properties.last_modified_by = DEVELOPER_NAME
+    document.core_properties.author = document.core_properties.last_modified_by = translator.t("app_title")
+    document.core_properties.comments = ""
     document.core_properties.title = _title(translator, project)
 
     section = document.sections[0]
     section.orientation = WD_ORIENT.LANDSCAPE
     section.page_width, section.page_height = Mm(297), Mm(210)
-    section.left_margin = section.right_margin = Mm(15)
+    section.left_margin = section.right_margin = Mm(12)
+    section.top_margin, section.bottom_margin = Mm(24), Mm(14)
+    section.header_distance = section.footer_distance = Mm(7)
 
     normal_style = document.styles["Normal"]
     normal_style.font.name = "Calibri"
-    normal_style.font.size = Pt(10)
-
-    heading = document.add_heading(_title(translator, project), 0)
-    heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    heading.runs[0].font.color.rgb = RGBColor(15, 31, 58)
-
-    subtitle = document.add_paragraph()
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle.add_run(f"{translator.t('generated_on')}: {datetime.now():%d/%m/%Y %H:%M}").italic = True
-
-    credit = document.add_paragraph()
-    credit.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    email = contact_details()["email"]   # only in the edition of an organisation
-    credit.add_run("  |  ".join(filter(None, (translator.t("developer_credit"), email))))
+    normal_style.font.size = Pt(9)
+    normal_style.paragraph_format.space_after = Pt(0)
+    heading_fonts = document.styles["Heading 1"].element.rPr.rFonts
+    for name in [name for name in heading_fonts.attrib if name.endswith("Theme")]:   # they would win over Calibri
+        del heading_fonts.attrib[name]
+    _word_page_frame(section, translator, _title(translator, project))
+    status_colors = _status_colors(translator)
 
     for spec in _build_sheet_specs(repo, translator):
-        document.add_page_break()
-        section_heading = document.add_heading(spec.name, level=1)
-        section_heading.runs[0].font.color.rgb = RGBColor(68, 114, 196)
+        _word_table_title(document, translator, f"{spec.title} ({len(spec.rows)})", spec.accent)
 
         if not spec.rows:
-            document.add_paragraph(translator.t("no_items"))
+            empty = document.add_paragraph(translator.t("no_items"))
+            if translator.is_rtl():
+                _right_to_left(empty)
             continue
 
         table = document.add_table(rows=len(spec.rows) + 1, cols=len(spec.headers))
-        table.style = "Table Grid"
+        _table_lines(table, LINE)
         table.autofit = False
         if translator.is_rtl():
             table.table_direction = WD_TABLE_DIRECTION.RTL
@@ -443,21 +593,37 @@ def export_to_word(repo: DossierFlowRepository, path: str, translator: Translato
         header_row._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))  # repeat on each page
 
         usable = section.page_width - section.left_margin - section.right_margin
-        widths = [int(usable * width / sum(spec.widths)) for width in spec.widths]
+        widths, size = _word_layout(spec, usable)
         for column, width in zip(table.columns, widths):
             column.width = width
 
         display_rows = [spec.headers] + [
-            [date_db_to_display(value) if index in spec.date_columns else value for index, value in enumerate(row)]
+            [date_db_to_display(value) if index in spec.date_columns else _on_one_line(value) for index, value in enumerate(row)]
             for row in spec.rows
         ]
         for row_index, (table_row, values) in enumerate(zip(table.rows, display_rows)):
-            for cell, value, width in zip(table_row.cells, values, widths):
+            table_row._tr.get_or_add_trPr().insert(0, OxmlElement("w:cantSplit"))
+            for column_index, (cell, value, width) in enumerate(zip(table_row.cells, values, widths)):
                 cell.width = width
                 cell.text = value
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                paragraph = cell.paragraphs[0]
+                if not value:
+                    paragraph.paragraph_format.line_spacing = Pt(size)   # an empty cell never makes its row taller
+                font = paragraph.runs[0].font if paragraph.runs else None
+                if row_index == 0 or column_index in spec.center_columns:
+                    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 if row_index == 0:
-                    shading = parse_xml(r'<w:shd {} w:fill="DCEAFB"/>'.format(nsdecls("w")))
-                    cell._element.get_or_add_tcPr().append(shading)
-                    cell.paragraphs[0].runs[0].font.bold = True
-
+                    _shade(cell, NAVY)
+                elif row_index % 2 == 0:
+                    _shade(cell, BAND)
+                if font is None:
+                    continue
+                font.size = Pt(size)
+                if row_index == 0:
+                    font.bold, font.color.rgb = True, RGBColor(255, 255, 255)
+                elif column_index == 0:
+                    font.bold, font.color.rgb = True, _rgb(NAVY)
+                elif column_index in spec.status_columns and value in status_colors:
+                    font.bold, font.color.rgb = True, _rgb(status_colors[value])
     document.save(path)

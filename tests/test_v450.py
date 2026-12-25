@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -248,6 +249,52 @@ class ExportTests(RepoTestCase):
             export_to_word(self.repo, str(word), translator)
             cells = [cell.text for table in Document(word).tables for row in table.rows for cell in row.cells]
             self.assertIn("01/02/2026", cells)
+
+    def test_each_row_of_the_excel_file_is_one_line(self) -> None:
+        long_text = "Lot 6.1 CDQE - R+4, R+3 - " * 5
+        self.repo.save_ref("6.1", "Designation\nof two lines", long_text)
+        path = self.folder / "x.xlsx"
+        export_to_excel(self.repo, str(path), Translator("fr"))
+        for sheet in load_workbook(path):
+            self.assertEqual({row.height for row in sheet.row_dimensions.values()} - {None}, set(), sheet.title)
+            self.assertFalse(any(cell.alignment.wrap_text for row in sheet.iter_rows() for cell in row))
+        sheet = load_workbook(path).worksheets[0]
+        self.assertEqual(sheet["B2"].value, "Designation of two lines")
+        self.assertGreater(sheet.column_dimensions["C"].width, 90)
+        self.assertLess(sheet.column_dimensions["B"].width, 35)
+
+    def test_a_long_text_makes_the_letters_of_its_word_table_smaller(self) -> None:
+        self.repo.save_ref("1", "Short")
+        sizes = []
+        for code, text in (("2", "Short"), ("3", "Long designation of an article " * 4)):
+            self.repo.save_ref(code, text, text)
+            export_to_word(self.repo, str(self.folder / "x.docx"), Translator("fr"))
+            table = Document(self.folder / "x.docx").tables[0]
+            sizes.append(table.rows[1].cells[0].paragraphs[0].runs[0].font.size.pt)
+        self.assertEqual(sizes[0], 9)
+        self.assertTrue(6 <= sizes[1] < 9, sizes)
+
+    def test_exports_carry_the_logo_and_the_name_of_the_project(self) -> None:
+        self.fiche("7", "FN02")
+        for language in ("ar", "fr"):
+            excel, word = self.folder / f"{language}.xlsx", self.folder / f"{language}.docx"
+            export_to_excel(self.repo, str(excel), Translator(language), "NORD & SUD")
+            export_to_word(self.repo, str(word), Translator(language), "NORD & SUD")
+            sheet = load_workbook(excel).worksheets[0]
+            self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF14304F")
+            with zipfile.ZipFile(excel) as package:
+                self.assertIn("NORD &amp;&amp; SUD", package.read("xl/worksheets/sheet1.xml").decode())
+                self.assertTrue([name for name in package.namelist() if name.startswith("xl/media/")])
+                self.assertNotRegex(package.read("xl/worksheets/sheet1.xml").decode(), r"&amp;\d{3}")   # a giant font
+            titles = [item.text for item in Document(word).paragraphs if item.style.name == "Heading 1"]
+            self.assertEqual((len(titles), titles[0]), (7, f"{Translator(language).t('title_ref')} (1)"))
+            header = Document(word).sections[0].header
+            self.assertIn("NORD & SUD", header.tables[0].rows[0].cells[1].text)
+            self.assertTrue(header.part.related_parts)
+            for file in (excel, word):   # given to others: nothing about the author of the program
+                with zipfile.ZipFile(file) as package:
+                    content = b"".join(package.read(name) for name in package.namelist() if name.endswith((".xml", ".rels"))).decode()
+                self.assertNotRegex(content, "(?i)soheyb|aouadi|صهيب|عوادي|@")
 
 
 class UpdaterTests(unittest.TestCase):

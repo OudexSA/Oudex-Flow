@@ -3,7 +3,7 @@
 usage: python tools/make_icon.py
 
 Writes OudexDossierFlow.ico (Windows, every size) and assets/icon.png (README, guides)
-and assets/chevron.png (interface).
+and assets/chevron.png (interface) and assets/logo.png (Excel and Word files).
 """
 from __future__ import annotations
 
@@ -63,6 +63,10 @@ def main() -> int:
     (ROOT / "OudexDossierFlow.ico").write_bytes(header + b"".join(pictures))
     (ROOT / "assets" / "icon.png").write_bytes(png(render(512)))
     (ROOT / "assets" / "chevron.png").write_bytes(png(chevron()))
+    logo = render(160)
+    logo.setDotsPerMeterX(round(160 / 0.0095))   # Excel prints it at its own size: 9.5 mm
+    logo.setDotsPerMeterY(round(160 / 0.0095))
+    (ROOT / "assets" / "logo.png").write_bytes(png(logo))
     return 0
 
 

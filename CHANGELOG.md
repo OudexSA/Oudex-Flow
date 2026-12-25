@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 — 2026-12-25
+
+- Excel and Word files have the colours and the logo of the program. Each state has its colour on the tab of its sheet, and the logo, the project and the date are at the top of the printed pages.
+- They no longer give the name and the address of the developer.
+- In Excel, the columns follow the length of their text and each row is one line. In Word too: the letters of a table become smaller when its texts are long.
+
 ## 1.0.1 — 2026-12-25
 
 - An organisation that publishes the databases of several projects can give each one an access word. The program shows these projects, asks the word of a project the first time it is opened on a computer, and never again. A computer only receives the databases of the projects it has opened.

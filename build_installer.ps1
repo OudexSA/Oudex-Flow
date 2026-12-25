@@ -86,6 +86,7 @@ function Build-Program([string]$Exe) {
     $PublicManifest                                  = '.'
     (Join-Path $ProjectRoot 'OudexDossierFlow.ico')  = '.'
     (Join-Path $ProjectRoot 'assets\chevron.png')    = 'assets'
+    (Join-Path $ProjectRoot 'assets\logo.png')       = 'assets'
     (Join-Path $ProjectRoot 'LICENSE.txt')           = '.'
     (Join-Path $ProjectRoot 'THIRD_PARTY_NOTICES.md') = '.'
   }
