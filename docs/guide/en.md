@@ -72,12 +72,12 @@ A new version is installed over the old one: the data stay in place.
 
 ## Several projects
 
-The button [[project]], above the toolbar, shows the project in use. Each project has its own articles, files, containers and backups: what you do in one changes nothing in the others.
+The name of the project in use is beside the title Oudex Flow, at the top of the window. Each project has its own articles, files, containers and backups: what you do in one changes nothing in the others.
 
-1. Click the button, then [[project_new]].
+1. Click this name, then [[project_new]].
 2. The first time, name the project that holds your present data, for example NORD.
 3. Give the name of the new project, for example SUD. It opens, empty.
-4. To go back, click the button and choose the other project.
+4. To go back, click the name and choose the other project.
 
 > important: Look at the name of the project before you restore a backup or empty the database: only that project is replaced.
 

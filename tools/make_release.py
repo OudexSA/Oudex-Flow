@@ -196,6 +196,7 @@ def main() -> int:
 
     sys.path.insert(0, str(ROOT))
     from oudex_dossierflow.constants import APP_VERSION as version
+    from oudex_dossierflow.constants import BRIDGE_VERSION
     release = ROOT / 'release' / version
     if release.exists():
         raise SystemExit(f'{release} already exists. Move it away first.')
@@ -222,7 +223,7 @@ def main() -> int:
             if builds:
                 installer = Path(shutil.copy2(built_installer(trees[kind], builds[kind]), result))
                 if kind == 'private' and published.get('oudex_flow'):   # to put on the update server, after the installer
-                    manifest = updated_manifest(published, installer, version, f'Oudex Flow {version}')
+                    manifest = updated_manifest(published, installer, BRIDGE_VERSION, f'Oudex Flow {version}')
                     (result / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
             sums = [f'{sha256(item)}  {item.name}\n' for item in sorted(result.iterdir()) if item.is_file()]
             (result / 'SHA256SUMS.txt').write_text(''.join(sums), encoding='utf-8')

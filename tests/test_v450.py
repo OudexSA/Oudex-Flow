@@ -24,7 +24,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from oudex_dossierflow import backups, display, drive_update, icons, projects, ui
-from oudex_dossierflow.constants import TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
+from oudex_dossierflow.constants import BRIDGE_VERSION, TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
 from oudex_dossierflow.database import DashboardRow, DossierFlowRepository
 from oudex_dossierflow.exporters import export_to_excel, export_to_word
 from oudex_dossierflow.i18n import AR_STRINGS, EN_STRINGS, FR_STRINGS, Translator
@@ -318,7 +318,7 @@ class UpdateSourceTests(unittest.TestCase):
         asset = {"name": name, "digest": "sha256:" + "a" * 64, "browser_download_url": f"https://github.com/{self.REPOSITORY}/releases/download/v4.6.0/{name}"}
 
         def info(**changes) -> dict:
-            body = json.dumps({"tag_name": "v4.6.0", "assets": [{**asset, **changes}]}).encode()
+            body = json.dumps([{"tag_name": "v4.6.0", "assets": [{**asset, **changes}]}]).encode()
             with patch.object(drive_update.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(body)):
                 return drive_update.github_app_info(self.REPOSITORY)
 
@@ -326,6 +326,24 @@ class UpdateSourceTests(unittest.TestCase):
         self.assertEqual(info(digest=None), {})
         self.assertEqual(info(name="other.exe"), {})
         self.assertEqual(info(browser_download_url="https://example.org/" + name), {})
+
+    def test_the_numbers_start_again_after_4_5(self) -> None:
+        newer = drive_update.is_newer_version
+        order = ["", "4.4.5", "4.5.2", BRIDGE_VERSION, "1.0.0", "1.0.1", "1.1.0", "2.0.0", "4.6.0", "5.0.0"]
+        for index, older in enumerate(order):
+            for later in order[index + 1:]:
+                self.assertTrue(newer(later, older), (later, older))
+                self.assertFalse(newer(older, later), (older, later))
+        self.assertTrue(newer("2027-01-01-10H00", "2026-12-24-17H45"))   # databases have dates
+
+        def release(version: str, **values) -> dict:
+            name = f"Oudex_Flow_Setup_{version}.exe"
+            url = f"https://github.com/{self.REPOSITORY}/releases/download/v{version}/{name}"
+            return {"tag_name": f"v{version}", "assets": [{"name": name, "digest": "sha256:" + "a" * 64, "browser_download_url": url}], **values}
+
+        published = [release(BRIDGE_VERSION), release("1.2.0", prerelease=True), release("1.0.0"), release("1.1.0"), release("4.5.2")]
+        with patch.object(drive_update.urllib.request, "urlopen", lambda *_a, **_k: io.BytesIO(json.dumps(published).encode())):
+            self.assertEqual(drive_update.github_app_info(self.REPOSITORY)["version"], "1.1.0")
 
     def test_a_github_installer_is_checked_before_use(self) -> None:
         def fake(_url, dest, **_kwargs):

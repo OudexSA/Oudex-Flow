@@ -72,12 +72,12 @@ Une nouvelle version s’installe par-dessus l’ancienne : les données restent
 
 ## Plusieurs projets
 
-Le bouton [[project]], au-dessus de la barre d’outils, montre le projet en cours. Chaque projet a ses articles, ses dossiers, ses conteneurs et ses sauvegardes : ce que vous faites dans l’un ne change rien aux autres.
+Le nom du projet en cours est à côté du titre Oudex Flow, en haut de la fenêtre. Chaque projet a ses articles, ses dossiers, ses conteneurs et ses sauvegardes : ce que vous faites dans l’un ne change rien aux autres.
 
-1. Cliquez sur le bouton, puis sur [[project_new]].
+1. Cliquez sur ce nom, puis sur [[project_new]].
 2. La première fois, nommez le projet qui contient vos données actuelles, par exemple NORD.
 3. Donnez le nom du nouveau projet, par exemple SUD. Il s’ouvre, vide.
-4. Pour revenir, cliquez sur le bouton et choisissez l’autre projet.
+4. Pour revenir, cliquez sur le nom et choisissez l’autre projet.
 
 > important: Regardez le nom du projet avant de restaurer une sauvegarde ou de vider la base : seul ce projet est remplacé.
 

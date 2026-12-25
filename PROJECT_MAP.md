@@ -142,6 +142,7 @@ Code: `oudex_dossierflow/drive_update.py`, and `DriveDatabaseUpdateDialog` in `u
 
 Two sources, the newest program wins:
 
+- Numbers: after 4.5.2 came 1.0.0. `is_newer_version` puts 4.0 to 4.5 before everything else. Programs 4.x cannot know that: `release.yml` also puts each new installer in the release `v4.5.3` (`BRIDGE_VERSION`), which stays the "latest" of GitHub, and the shared manifest gives that number too. Never use 4.0 to 4.5 again.
 - The releases of `github_repository` (`manifest.json`): tag `v<version>`, installer `Oudex_Flow_Setup_<version>.exe`. The SHA-256 given by GitHub is required.
 - The manifest at `update_manifest_url`, only in the internal edition (`manifest.private.json`, never published). It may be shared with Oudex.
 

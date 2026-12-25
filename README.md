@@ -2,13 +2,13 @@
 
 <img src="docs/banner.svg" alt="Oudex Flow — From the technical file to the site" width="100%">
 
-[![Release](https://img.shields.io/github/v/release/OudexSA/Oudex-Flow?color=f0c12e&label=release)](https://github.com/OudexSA/Oudex-Flow/releases/latest)
+[![Release](https://img.shields.io/github/v/release/OudexSA/Oudex-Flow?filter=!v4.*&color=f0c12e&label=release)](https://github.com/OudexSA/Oudex-Flow/releases)
 [![Tests](https://github.com/OudexSA/Oudex-Flow/actions/workflows/tests.yml/badge.svg)](https://github.com/OudexSA/Oudex-Flow/actions/workflows/tests.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE.txt)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2B-1f7fd1.svg)](https://github.com/OudexSA/Oudex-Flow/releases/latest)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2B-1f7fd1.svg)](https://github.com/OudexSA/Oudex-Flow/releases)
 [![Python](https://img.shields.io/badge/python-3.12%20%7C%203.14-22b573.svg)](requirements.txt)
 
-**[⬇ Download Oudex Flow for Windows](https://github.com/OudexSA/Oudex-Flow/releases/latest)** ·
+**[⬇ Download Oudex Flow for Windows](https://github.com/OudexSA/Oudex-Flow/releases)** ·
 [User guide EN](docs/Oudex_Flow_User_Guide_EN.pdf) ·
 [Guide FR](docs/Oudex_Flow_User_Guide_FR.pdf) ·
 [الدليل بالعربية](docs/Oudex_Flow_User_Guide_AR.pdf) ·

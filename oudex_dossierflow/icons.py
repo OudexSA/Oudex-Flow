@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 
 FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")   # Windows 11, Windows 10
 GLYPHS = {
-    "project": "\ue821",
     "display": "\uE7F4",
     "save": "\ue74e",
     "excel": "\ue80a",

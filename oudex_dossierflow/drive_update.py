@@ -136,12 +136,16 @@ def _version_parts(value: str | None) -> tuple[int, ...]:
     return tuple(numbers)
 
 
+def _version_order(value: str | None) -> tuple[bool, tuple[int, ...]]:
+    """4.0 to 4.5 come before 1.0.0: see BRIDGE_VERSION."""
+    parts = _version_parts(value)
+    return bool(parts) and not (4,) <= parts < (4, 6), parts
+
+
 def is_newer_version(remote: str | None, local: str | None) -> bool:
-    remote_parts = _version_parts(remote)
-    local_parts = _version_parts(local)
-    if not remote_parts:
+    if not _version_parts(remote):
         return False
-    return remote_parts > local_parts
+    return _version_order(remote) > _version_order(local)
 
 
 def update_state_path(db_path: str | os.PathLike[str]) -> Path:
@@ -210,18 +214,30 @@ def manifest_app_info(manifest: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def github_app_info(repository: str) -> dict[str, Any]:
-    """The program of the latest release, or nothing. GitHub must give its SHA-256."""
+    """The newest program of the releases, or nothing. GitHub must give its SHA-256.
+
+    Not the release that GitHub calls the latest: that one is for programs 4.x (see BRIDGE_VERSION).
+    """
     request = urllib.request.Request(
-        f"https://api.github.com/repos/{repository}/releases/latest",
+        f"https://api.github.com/repos/{repository}/releases?per_page=30",
         headers={"User-Agent": "Oudex-Flow-Updater", "Accept": "application/vnd.github+json"},
     )
     try:
         with urllib.request.urlopen(request, timeout=MANIFEST_TIMEOUT_SEC) as response:
-            release = json.loads(response.read().decode("utf-8"))
+            releases = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:   # no release yet
+        if exc.code == 404:   # no such repository
             return {}
         raise
+    newest: dict[str, Any] = {}
+    for release in releases if isinstance(releases, list) else []:
+        info = {} if release.get("draft") or release.get("prerelease") else _release_app_info(release, repository)
+        if is_newer_version(info.get("version"), newest.get("version")):
+            newest = info
+    return newest
+
+
+def _release_app_info(release: dict[str, Any], repository: str) -> dict[str, Any]:
     version = str(release.get("tag_name") or "").removeprefix("v")
     filename = f"Oudex_Flow_Setup_{version}.exe"
     for asset in release.get("assets") or []:

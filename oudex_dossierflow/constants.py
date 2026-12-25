@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 APP_TITLE = "Oudex Flow"
-APP_VERSION = "4.5.2"
+APP_VERSION = "1.0.0"
+# The numbers started again from 1.0.0 after 4.5.2. Programs 4.x only accept a higher number, so each version
+# is also offered to them under this one, which never changes. Do not use 4.0 to 4.5 again.
+BRIDGE_VERSION = "4.5.3"
 APP_ORG = "Oudex"
 DB_FILENAME = "Oudex_DossierFlow.db"
 LEGACY_DB_FILENAME = "SuiviPro_Manager.db"

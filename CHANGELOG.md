@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0 — 2026-12-25
+
+- The version numbers start again from 1.0.0. This version comes after 4.5.2, whose program offers it by itself, as 4.5.3.
+- The project is now written beside the title *Oudex Flow*, instead of a button in the middle of the window. Click its name to change project.
+
 ## 4.5.2 — 2026-12-25
 
 - Several projects: the button *Project*, at the top of the window, creates, renames and opens them. Each project has its own database, backups and updates, so their data never mix. The present data stay where they are, as the main project.

@@ -4,7 +4,7 @@ name: Release
 # so everyone can see where Oudex_Flow_Setup_<version>.exe comes from.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v4.5.3']   # 4.5.3 is the bridge, see the last step
 
 permissions:
   contents: write
@@ -42,5 +42,25 @@ jobs:
           # One line only: versions up to 4.5.1 show it in their update window. The details stay in CHANGELOG.md.
           Set-Content notes.md "Oudex Flow $version - نسخة جديدة / Nouvelle version / New version" -Encoding utf8
           $files = Get-ChildItem "release\$version\2_PUBLIC_GitHub" -File | ForEach-Object FullName
-          gh release create $env:GITHUB_REF_NAME $files --title "Oudex Flow $version" --notes-file notes.md --verify-tag
+          gh release create $env:GITHUB_REF_NAME $files --title "Oudex Flow $version" --notes-file notes.md --verify-tag --latest=false
           if ($LASTEXITCODE) { throw 'The release was not created' }
+      # Programs 4.x take what GitHub calls the latest release, and only a number higher than their own.
+      # The release v4.5.3 stays the latest and always holds the newest installer, under that number.
+      - name: Offer it to the programs 4.x
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $bridge = python -c "from oudex_dossierflow.constants import BRIDGE_VERSION; print(BRIDGE_VERSION)"
+          $installer = "Oudex_Flow_Setup_$bridge.exe"
+          Copy-Item "release\$version\2_PUBLIC_GitHub\Oudex_Flow_Setup_$version.exe" $installer
+          $title = "Oudex Flow $version (update for versions 4.x)"
+          gh release view "v$bridge" *> $null
+          if ($LASTEXITCODE) {
+            gh release create "v$bridge" $installer --title $title --notes-file notes.md --verify-tag --latest
+          } else {
+            gh release upload "v$bridge" $installer --clobber
+            if (-not $LASTEXITCODE) { gh release edit "v$bridge" --title $title --notes-file notes.md --latest }
+          }
+          if ($LASTEXITCODE) { throw 'The programs 4.x will not see this version' }

@@ -159,7 +159,7 @@ def published_name(project: projects.Project) -> str:
 
 def for_project(translator: Translator, project: projects.Project, message: str) -> str:
     """Say which project a question is about, once projects have names."""
-    return f"{translator.t('project')}: {project.name}\n\n{message}" if project.name else message
+    return f"{translator.t('project', name=project.name)}\n\n{message}" if project.name else message
 
 
 def confirm(parent: QWidget, translator: Translator, message: str) -> bool:
@@ -1889,16 +1889,28 @@ class MainWindow(QMainWindow):
         self.title_label.setObjectName("AppTitle")
         self.subtitle_label = QLabel()
         self.subtitle_label.setObjectName("SubTitle")
-        title_block.addWidget(self.title_label)
+        # The project belongs to the title: a quiet name beside it, not one more button.
+        self.project_button = QToolButton()
+        self.project_button.setObjectName("ProjectName")
+        self.project_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.project_button.setStyleSheet(
+            "QToolButton#ProjectName { background: transparent; border: none; border-radius: 6px; padding: 0 8px;"
+            " font-size: 12pt; font-weight: 600; color: #8fb3ff; }"
+            "QToolButton#ProjectName:hover, QToolButton#ProjectName:pressed { background: #243352; }"
+            "QToolButton#ProjectName::menu-indicator { image: none; width: 0; }"
+        )
+        self.project_menu = QMenu(self)
+        self.project_button.setMenu(self.project_menu)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        title_row.addWidget(self.title_label)
+        title_row.addWidget(self.project_button)
+        title_row.addStretch(1)
+        title_block.addLayout(title_row)
         title_block.addWidget(self.subtitle_label)
         header_layout.addWidget(self.header_icon_label, 0, Qt.AlignmentFlag.AlignTop)
         header_layout.addLayout(title_block, 1)
-        self.project_button = ActionButton()
-        self.project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.project_menu = QMenu(self)
-        self.project_button.setMenu(self.project_menu)
-        self._configure_action_button(self.project_button, "project")
-        header_layout.addWidget(self.project_button)
         header_layout.addStretch(1)
 
         self.developer_widget = QWidget()
@@ -2241,7 +2253,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_projects(self) -> None:
         self.setWindowTitle(self.t("app_title") + (f" - {self.project.name}" if self.project.name else ""))
-        self.project_button.setText(f"{self.t('project')}: {self._project_label(self.project)}")
+        self.project_button.setText(f"{self.t('project', name=self._project_label(self.project))}  ▾".replace("&", "&&"))
         self.project_button.setToolTip(self.t("project_tooltip"))
         self.project_menu.clear()
         for item in self.projects.items():

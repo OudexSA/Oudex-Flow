@@ -156,16 +156,18 @@ begin
 end;
 
 #ifndef Internal
-{ Before 4.5.0 every version was internal, with its private values in manifest.json. }
+{ Before 4.5.0 every version was internal, with its private values in manifest.json. The number does not tell:
+  they started again from 1.0.0. }
 function InitializeSetup: Boolean;
 var
-  Key, Version: String;
-  Found, FirstPublic: Int64;
+  Key, Folder: String;
+  Manifest: AnsiString;
 begin
   Result := True;
   Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7B6D81C7-0D1A-4B30-9C6D-77D7F7B4B0A1}}_is1';
-  if RegQueryStringValue(HKA, Key, 'DisplayVersion', Version) and StrToVersion(Version, Found) and StrToVersion('4.5.0', FirstPublic) then
-    if ComparePackedVersion(Found, FirstPublic) < 0 then
+  if RegQueryStringValue(HKA, Key, 'InstallLocation', Folder) then
+    if (LoadStringFromFile(AddBackslash(Folder) + 'manifest.json', Manifest) or LoadStringFromFile(AddBackslash(Folder) + '_internal\manifest.json', Manifest))
+      and (Pos('update_manifest_url', String(Manifest)) > 0) then
       Result := SuppressibleMsgBox(CustomMessage('InternalVersion'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 end;
 #endif
