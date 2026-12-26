@@ -81,6 +81,10 @@ Le nom du projet en cours est à côté du titre Oudex Flow, en haut de la fenê
 
 > important: Regardez le nom du projet avant de restaurer une sauvegarde ou de vider la base : seul ce projet est remplacé.
 
+## Délai de réponse
+
+Dans [[tab_in_progress]], [[waiting_days]] passe à l’orange, puis au rouge quand une réponse tarde trop. La limite est de 30 jours. Pour utiliser celle de votre contrat, ouvrez le menu [[settings]], [[answer_days]]. Chaque projet a la sienne.
+
 ## Taille d'affichage
 
 Sur un petit écran, ouvrez le menu [[settings]], [[display_size]], et choisissez un pourcentage. [[display_automatic]] le fait tout seul.
@@ -144,10 +148,14 @@ Le dossier apparaît dans [[tab_in_progress]], où [[waiting_days]] compte les j
 
 | Décision | Effet |
 | [[decision_approved_a]] | Le dossier passe dans [[tab_not_ordered]], ou dans [[tab_ordered]] si une date de commande est donnée |
-| [[decision_approved_b]] | Même effet, avec des réserves |
+| [[decision_approved_b]] | Même effet, et le dossier reste dans [[tab_reservations]] jusqu’à la levée de ses réserves |
 | [[decision_rejected_c]] | Le dossier passe dans [[tab_rejected]]. Le motif est obligatoire |
 
 > note: Un dossier qui a déjà des conteneurs ne peut pas être rejeté. Supprimez d’abord ses conteneurs.
+
+## Suivre les réserves
+
+Pour [[decision_approved_b]], écrivez ce que demande le vérificateur dans [[reservations]]. Le dossier apparaît alors dans [[tab_reservations]], même s’il est commandé ou livré. Quand le vérificateur accepte votre réponse, double-cliquez sur le dossier, remplissez [[reservations_lifted]] et cliquez sur OK.
 
 ## Renvoyer un dossier rejeté
 
@@ -155,7 +163,7 @@ Le dossier apparaît dans [[tab_in_progress]], où [[waiting_days]] compte les j
 2. Gardez la décision [[decision_in_progress]], puis saisissez la nouvelle date et la nouvelle référence.
 3. Cliquez sur OK.
 
-Un nouveau dossier est créé pour la nouvelle révision. Le dossier rejeté reste dans l’historique.
+Un nouveau dossier est créé pour la nouvelle révision. Le dossier rejeté reste dans [[tab_submitted]] et ne compte plus parmi les rejetés.
 
 ## Saisir la commande
 
@@ -195,8 +203,8 @@ Quand un même conteneur transporte plusieurs dossiers, saisissez-le dans chacun
 
 ![transit] Un conteneur est en retard
 (1) Le nombre de dossiers en route
-(2) [[eta]] et [[days_late]] sont en rouge quand un conteneur est en retard
-(3) Le nombre de dossiers en retard, toujours visible
+(2) [[eta]] et [[days_late]] sont en rouge quand un conteneur est en retard. [[arrived_count]] indique combien de conteneurs du dossier sont arrivés, par exemple 1/2
+(3) Ce qui demande votre attention, toujours visible
 
 Un conteneur est en retard quand son [[eta]] est dépassée et qu’il n’a de date d’arrivée ni au port ni sur site. Le dossier passe dans [[tab_delivered]] quand **tous** ses conteneurs ont une date d’arrivée sur site.
 

@@ -750,6 +750,14 @@ FR_STRINGS.update(
 
 AR_STRINGS.update(
     {
+        "tab_reservations": "تحفظات مفتوحة",
+        "reservations": "التحفظات",
+        "reservations_lifted": "تاريخ رفع التحفظات",
+        "arrived_count": "وصل الموقع",
+        "late_answers": "⚠ دون رد منذ أكثر من {days} يومًا: {count}",
+        "open_reservations": "تحفظات مفتوحة: {count}",
+        "answer_days": "مدة انتظار الرد…",
+        "answer_days_question": "بعد كم يوم دون رد يجب التنبيه؟ يبدأ اللون البرتقالي قبلها بأسبوع.\n0 = دون تنبيه.",
         "waiting_days": "أيام الانتظار",
         "days_late": "التأخر (أيام)",
         "late_shipments": "⚠ حاويات متأخرة عن موعد الوصول: {count}",
@@ -792,6 +800,14 @@ AR_STRINGS.update(
 
 EN_STRINGS.update(
     {
+        "tab_reservations": "Open reservations",
+        "reservations": "Reservations",
+        "reservations_lifted": "Reservations lifted on",
+        "arrived_count": "On site",
+        "late_answers": "⚠ No answer for more than {days} days: {count}",
+        "open_reservations": "Open reservations: {count}",
+        "answer_days": "Response time…",
+        "answer_days_question": "After how many days without an answer should the program warn you? The orange colour starts one week before.\n0 = no warning.",
         "waiting_days": "Days waiting",
         "days_late": "Days late",
         "late_shipments": "⚠ Shipments past their ETA: {count}",
@@ -834,6 +850,14 @@ EN_STRINGS.update(
 
 FR_STRINGS.update(
     {
+        "tab_reservations": "Réserves à lever",
+        "reservations": "Réserves",
+        "reservations_lifted": "Réserves levées le",
+        "arrived_count": "Arrivés site",
+        "late_answers": "⚠ Sans réponse depuis plus de {days} jours : {count}",
+        "open_reservations": "Réserves à lever : {count}",
+        "answer_days": "Délai de réponse…",
+        "answer_days_question": "Après combien de jours sans réponse faut-il vous avertir ? La couleur orange commence une semaine avant.\n0 = aucun avertissement.",
         "waiting_days": "Jours d'attente",
         "days_late": "Retard (jours)",
         "late_shipments": "⚠ Expéditions en retard sur l'ETA : {count}",

@@ -108,11 +108,11 @@ class RejectedResubmissionTests(unittest.TestCase):
         all_article = next(row for row in snapshot.tabs["all_articles"] if row.ref_id == ref_id)
         self.assertEqual(all_article.fiche_id, new_id)
         self.assertEqual(all_article.values[-1], "status_in_progress")
-        rejected_row = next(row for row in snapshot.tabs["rejected"] if row.fiche_id == rejected_id)
         in_progress_row = next(row for row in snapshot.tabs["in_progress"] if row.fiche_id == new_id)
-        self.assertEqual(rejected_row.values[0], "903")
         self.assertEqual(in_progress_row.values[0], "903")
-        self.assertIn(rejected_id, {row.fiche_id for row in snapshot.tabs["rejected"]})
+        # Sent again: no longer counted as rejected, still among the submitted files.
+        self.assertNotIn(rejected_id, {row.fiche_id for row in snapshot.tabs["rejected"]})
+        self.assertIn(rejected_id, {row.fiche_id for row in snapshot.tabs["submitted"]})
         self.assertIn(new_id, {row.fiche_id for row in snapshot.tabs["in_progress"]})
         self.assertNotIn(ref_id, {int(row["id"]) for row in self.repo.fetch_available_refs()})
 

@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from oudex_dossierflow import backups, display, drive_update, icons, projects, ui
 from oudex_dossierflow.constants import BRIDGE_VERSION, TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
 from oudex_dossierflow.database import DashboardRow, DossierFlowRepository
-from oudex_dossierflow.exporters import export_to_excel, export_to_word
+from oudex_dossierflow.exporters import _build_sheet_specs, export_to_excel, export_to_word
 from oudex_dossierflow.i18n import AR_STRINGS, EN_STRINGS, FR_STRINGS, Translator
 
 
@@ -180,6 +180,79 @@ class WorkflowTests(RepoTestCase):
         self.ship(fiche_id, "-", None)
         self.ship(fiche_id, "-", None)
 
+    def test_a_container_cannot_take_the_number_of_another_one(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.ship(fiche_id, "MSCU1", None)
+        second = self.ship(fiche_id, "MSCU2", None)
+
+        def change(number: str, note: str) -> None:
+            self.repo.save_shipment(fiche_id, second, number, "MSC", None, None, None, None, note)
+
+        with self.assertRaisesRegex(ValueError, "duplicate_container"):
+            change("mscu 1", "")
+        self.assertEqual(self.repo.get_shipment(second)["container_num"], "MSCU2")
+        change("MSCU2", "same number")
+        change("MSCU3", "free number")
+        self.repo.cur.execute("UPDATE shipments SET container_num='MSCU1'")   # as an older version could leave them
+        change("MSCU1", "corrected")
+        self.assertEqual(self.repo.get_shipment(second)["note"], "corrected")
+
+    def test_a_rejection_counts_until_the_article_is_sent_again(self) -> None:
+        fiche_id = self.fiche("1", "FN01")
+        self.repo.save_status_update(fiche_id, "01", "rejected_c", "2026-01-05", "x", None, True)
+        before = self.repo.get_dashboard_snapshot()
+        self.assertEqual((before.stats["rejetes"], len(before.tabs["rejected"])), (1, 1))
+        newer = self.repo.resubmit_rejected_fiche(fiche_id, "02", "2026-01-10", "B2")
+        for decision in ("in_progress", "approved_a"):
+            self.repo.save_status_update(newer, "02", decision, "2026-01-12", "", None, True)
+            after = self.repo.get_dashboard_snapshot()
+            self.assertEqual((after.stats["rejetes"], len(after.tabs["rejected"])), (0, 0))
+            self.assertEqual({row.fiche_id for row in after.tabs["submitted"]}, {fiche_id, newer})
+        rejected = next(s for s in _build_sheet_specs(self.repo, self.translator) if s.name == self.translator.t("sheet_rejected_export"))
+        self.assertEqual(rejected.rows, [])
+        self.repo.save_status_update(newer, "02", "rejected_c", "2026-01-12", "y", None, True)
+        self.assertEqual([row.fiche_id for row in self.repo.get_dashboard_snapshot().tabs["rejected"]], [newer])
+
+    def test_answers_are_awaited_for_the_time_of_the_project(self) -> None:
+        for number, sent in enumerate(("2026-01-01", "2026-01-02", "2026-01-08", "2026-01-09", None), 1):
+            self.fiche(str(number), f"FN{number:02d}", sent=sent)
+
+        def signs() -> list[str]:
+            snapshot = self.repo.get_dashboard_snapshot(date(2026, 2, 1))
+            found = [row.context["answer"] for row in snapshot.tabs["in_progress"]]
+            self.assertEqual(snapshot.stats["no_answer"], found.count("late"))
+            return found
+
+        self.assertEqual(signs(), ["late", "soon", "soon", "", ""])   # 31, 30, 24 and 23 days, limit 30
+        self.repo.set_answer_days(23)
+        self.repo.reopen()
+        self.assertEqual(signs(), ["late", "late", "late", "soon", ""])
+        self.repo.set_answer_days(0)
+        self.assertEqual(signs(), [""] * 5)
+
+    def test_reservations_are_followed_until_they_are_lifted(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.assertEqual(self.repo.get_dashboard_snapshot().tabs["reservations"], [])
+
+        def decide(code: str, lifted: str | None = None) -> list[list[str]]:
+            self.repo.save_status_update(fiche_id, "01", code, "2026-01-05", "Fire test", "2026-01-06", False, "", lifted)
+            return [row.values for row in self.repo.get_dashboard_snapshot(date(2026, 1, 15)).tabs["reservations"]]
+
+        self.assertEqual(decide("approved_b"), [["1", "FN01", "Article 1", "01", "05/01/2026", "Fire test", "10"]])
+        self.ship(fiche_id, "MSCU1", None, site="2026-01-14")
+        self.assertEqual(len(self.repo.get_dashboard_snapshot().tabs["reservations"]), 1)   # delivered, still not lifted
+        self.assertEqual(decide("approved_b", "2026-01-14"), [])
+        self.assertEqual(self.repo.get_fiche(fiche_id)["motif"], "Fire test")
+        self.assertEqual(decide("approved_a", "2026-01-14"), [])
+        self.assertEqual((self.repo.get_fiche(fiche_id)["motif"], self.repo.get_fiche(fiche_id)["date_levee"]), ("", None))
+
+    def test_containers_on_site_are_counted(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        for number in range(5):
+            self.ship(fiche_id, f"MSCU{number}", None, site="2026-02-01" if number < 3 else None)
+        row = self.repo.get_dashboard_snapshot().tabs["in_transit"][0]
+        self.assertEqual(row.values[TAB_DEFINITIONS["in_transit"].index("arrived_count")], "3/5")
+
     def test_late_and_waiting_columns(self) -> None:
         late, at_port, on_time = (self.fiche(str(n), f"FN0{n}", 3) for n in (1, 2, 3))
         self.ship(late, "A1", "2026-02-01")
@@ -216,6 +289,41 @@ class DialogTests(RepoTestCase):
         ref_id = self.repo.get_fiche(fiche_id)["ref_id"]
         ui.EditDialog(self.repo, self.translator, DashboardRow(fiche_id, "fiche", "", [], ref_id=ref_id, fiche_id=fiche_id)).accept()
         self.assertIsNone(self.repo.get_fiche(fiche_id)["date_envoi"])
+
+    def test_the_decision_window_keeps_and_lifts_reservations(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        dialog = ui.StatusDialog(self.repo, self.translator, fiche_id)
+        self.assertTrue(dialog.reason_edit.isHidden() and dialog.lifted_date.isHidden())
+        dialog.decision_combo.setCurrentIndex(dialog.decision_combo.findData("approved_b"))
+        self.assertFalse(dialog.reason_edit.isHidden() or dialog.lifted_date.isHidden())
+        dialog.reason_edit.setText("Fire test")
+        dialog.accept()
+        self.assertEqual((self.repo.get_fiche(fiche_id)["motif"], self.repo.get_fiche(fiche_id)["date_levee"]), ("Fire test", None))
+        again = ui.StatusDialog(self.repo, self.translator, fiche_id)
+        self.assertEqual(again.reason_edit.text(), "Fire test")
+        again.lifted_date.set_db_value("2026-01-20")
+        again.accept()
+        self.assertEqual(self.repo.get_fiche(fiche_id)["date_levee"], "2026-01-20")
+        self.assertEqual(self.repo.get_fiche(fiche_id)["date_commande"], "2026-01-06")
+
+    def test_a_backup_comes_before_the_deletion_of_a_container(self) -> None:
+        fiche_id = self.fiche("1", "FN01", 3)
+        self.ship(fiche_id, "MSCU1", None)
+        dialog = ui.LogisticsDialog(self.repo, self.translator, fiche_id)
+
+        def delete() -> int:
+            dialog.selected_shipment_id = self.repo.fetch_shipments(fiche_id)[0]["id"]
+            dialog.delete_current_shipment()
+            return len(self.repo.fetch_shipments(fiche_id))
+
+        with patch.object(ui, "confirm", return_value=True):
+            with patch.object(ui.backups, "safety_backup", side_effect=OSError("disk full")), patch.object(ui.QMessageBox, "warning"):
+                self.assertEqual(delete(), 1)
+            self.assertEqual(delete(), 0)
+        saved = list(backups.backup_dir(self.db_path).glob("Oudex_Flow_Before_Delete_*.db"))
+        self.assertEqual(len(saved), 1)
+        with closing(sqlite3.connect(saved[0])) as copy:
+            self.assertEqual(copy.execute("SELECT container_num FROM shipments").fetchall(), [("MSCU1",)])
 
     def test_updating_a_container_keeps_unlisted_carrier_and_empty_dates(self) -> None:
         fiche_id = self.fiche("1", "FN01", 3)

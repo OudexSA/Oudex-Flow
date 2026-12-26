@@ -33,6 +33,8 @@ ARTICLES = (
 )
 REASONS = ("Fire rating missing", "Classement au feu manquant", "تصنيف مقاومة الحريق غير مذكور")
 
+RESERVATIONS = ("Send the noise test report", "Fournir le rapport d'essai acoustique", "إرسال تقرير اختبار الضجيج")
+
 
 def fill(repo: DossierFlowRepository, language: str = "en", today: date | None = None) -> None:
     today = today or date.today()
@@ -54,11 +56,15 @@ def fill(repo: DossierFlowRepository, language: str = "en", today: date | None =
             if stage == "resubmitted":
                 repo.resubmit_rejected_fiche(fiche_id, "02", day(-9), "BE-140")
             continue
-        repo.save_status_update(fiche_id, "01", "approved_a", day(-60), "", None if stage == "approved" else day(-50), False)
+        reserved = stage == "late"
+        repo.save_status_update(
+            fiche_id, "01", "approved_b" if reserved else "approved_a", day(-60), RESERVATIONS[column] if reserved else "",
+            None if stage == "approved" else day(-50), False,
+        )
         if stage == "delivered":
             repo.save_shipment(fiche_id, None, f"MSCU40{number}118", "MSC", day(-45), day(-15), day(-14), day(-8), "")
         elif stage == "transit":
-            repo.save_shipment(fiche_id, None, "CMAU7204416", "CMA CGM", day(-12), day(16), None, None, "")
+            repo.save_shipment(fiche_id, None, "CMAU7204416", "CMA CGM", day(-32), day(-6), day(-6), day(-2), "")
             repo.save_shipment(fiche_id, None, "CMAU7204422", "CMA CGM", day(-12), day(16), None, None, "")
         elif stage == "late":
             repo.save_shipment(fiche_id, None, "HLXU3309275", "Hapag-Lloyd", day(-40), day(-6), None, None, "")

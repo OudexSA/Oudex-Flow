@@ -14,7 +14,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
 
 from .constants import STATUS_ICONS
-from .database import DossierFlowRepository
+from .database import LAST_SUBMISSION, DossierFlowRepository
 from .i18n import Translator
 from .utils import coalesce_text, date_db_to_display, fn_sort_key, natural_key, resource_path
 
@@ -127,7 +127,7 @@ def _build_sheet_specs(repo: DossierFlowRepository, translator: Translator) -> l
         """
         SELECT code_ref, fn_code, designation_snap, revision, date_retour, COALESCE(motif, '') AS motif
         FROM fiches LEFT JOIN ref ON ref.id = fiches.ref_id
-        WHERE stage=2
+        WHERE stage=2 AND """ + LAST_SUBMISSION + """
         """
     )
     rejected_rows = [

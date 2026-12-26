@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 — 2026-12-26
+
+- Corrected: a rejected file that was sent again still counted as rejected, even after its approval. It now stays in *Submitted* only. Excel, Word and the figures follow the same rule.
+- Corrected: a container could take the number of another container of the same file when it was changed.
+- Corrected: deleting a container, or a line of the history, now makes a backup first, as the other deletions do.
+- Time to answer: files without an answer turn orange, then red, and their number is shown at the bottom of the window. The limit is 30 days; menu *Settings*, *Response time*, changes it for each project.
+- Open reservations: a new tab follows the files approved with reservations (B), with the text of the reservations, until the date when they are lifted.
+- Partial deliveries: in *In transit*, the column *On site* shows how many containers have arrived, for example 3/5.
+
 ## 1.0.2 — 2026-12-25
 
 - Excel and Word files have the colours and the logo of the program. Each state has its colour on the tab of its sheet, and the logo, the project and the date are at the top of the printed pages.

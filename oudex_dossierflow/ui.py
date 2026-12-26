@@ -87,6 +87,7 @@ TAB_TITLE_KEYS = {
     "not_submitted": "tab_not_submitted",
     "in_progress": "tab_in_progress",
     "rejected": "tab_rejected",
+    "reservations": "tab_reservations",
     "not_ordered": "tab_not_ordered",
     "ordered": "tab_ordered",
     "shipped": "tab_shipped",
@@ -100,6 +101,7 @@ TAB_ICON_KEYS = {
     "not_submitted": "non",
     "in_progress": "encours",
     "rejected": "rej",
+    "reservations": "non_cde",
     "not_ordered": "non_cde",
     "ordered": "cmd",
     "shipped": "tra",
@@ -171,6 +173,23 @@ def confirm(parent: QWidget, translator: Translator, message: str) -> bool:
         QMessageBox.StandardButton.No,
     )
     return answer == QMessageBox.StandardButton.Yes
+
+
+def safety_backup(parent: QWidget, translator: Translator, repo: DossierFlowRepository, reason: str) -> bool:
+    """Backup before a destructive action; the action must stop when this returns False."""
+    try:
+        backups.safety_backup(repo, reason)
+        return True
+    except Exception as exc:
+        logger.exception("Safety backup failed")
+        QMessageBox.warning(parent, translator.t("error"), translator.t("backup_failed", error=error_text(translator, exc)))
+        return False
+
+
+def confirm_delete(parent: QWidget, translator: Translator, repo: DossierFlowRepository, *details: str) -> bool:
+    """Ask, then keep a backup: True when the deletion may go on."""
+    message = "\n\n".join([translator.t("confirm_delete"), *details, translator.t("safety_backup_note")])
+    return confirm(parent, translator, message) and safety_backup(parent, translator, repo, "Delete")
 
 
 class SortableItem(QTableWidgetItem):
@@ -485,6 +504,8 @@ class DataTable(QTableWidget):
                 item.setToolTip(text)
                 if row.context.get("late") and self.column_keys[column_index] in {"eta", "days_late"}:
                     item.setForeground(QColor("#f87171"))
+                if row.context.get("answer") and self.column_keys[column_index] == "waiting_days":
+                    item.setForeground(QColor("#f87171" if row.context["answer"] == "late" else "#fbbf24"))
                 if column_index == 0:
                     item.setIcon(icon_map.get(row.state_key, QIcon()))
                     item.setData(Qt.ItemDataRole.UserRole, row)
@@ -812,6 +833,7 @@ class StatusDialog(QDialog):
             "return_date": QLabel(),
             "response_bordereau": QLabel(),
             "reason": QLabel(),
+            "lifted_date": QLabel(),
             "order_date": QLabel(),
             "not_yet": QLabel(),
         }
@@ -827,6 +849,7 @@ class StatusDialog(QDialog):
         self.return_date.setDate(QDate.currentDate())
         self.response_bordereau_edit = QLineEdit()
         self.reason_edit = QLineEdit()
+        self.lifted_date = OptionalDateField(translator)
         self.order_date = DateField()
         self.order_date.setDate(QDate.currentDate())
         self.not_yet_check = QCheckBox()
@@ -838,6 +861,7 @@ class StatusDialog(QDialog):
         self.form.addRow(self.status_labels["return_date"], self.return_date)
         self.form.addRow(self.status_labels["response_bordereau"], self.response_bordereau_edit)
         self.form.addRow(self.status_labels["reason"], self.reason_edit)
+        self.form.addRow(self.status_labels["lifted_date"], self.lifted_date)
         self.form.addRow(self.status_labels["order_date"], self.order_date)
         self.form.addRow(self.status_labels["not_yet"], self.not_yet_check)
         root.addLayout(self.form)
@@ -895,6 +919,7 @@ class StatusDialog(QDialog):
             self.response_bordereau_edit.setText(self.fiche["ref_bordereau_retour"])
         if self.fiche and self.fiche["motif"]:
             self.reason_edit.setText(self.fiche["motif"])
+        self.lifted_date.set_db_value(self.fiche["date_levee"] if self.fiche else None)
         if self.fiche and self.fiche["date_commande"]:
             self.order_date.setDate(parse_db_date(self.fiche["date_commande"]))
             self.not_yet_check.setChecked(False)
@@ -916,8 +941,12 @@ class StatusDialog(QDialog):
         self.return_date.setVisible(decision != "in_progress" and not resubmitting)
         self.status_labels["response_bordereau"].setVisible(decision != "in_progress" and not resubmitting)
         self.response_bordereau_edit.setVisible(decision != "in_progress" and not resubmitting)
-        self.status_labels["reason"].setVisible(rejected)
-        self.reason_edit.setVisible(rejected)
+        reserved = decision == "approved_b"
+        self.status_labels["reason"].setText(self.translator.t("reservations" if reserved else "reason_if_rejected"))
+        self.status_labels["reason"].setVisible(rejected or reserved)
+        self.reason_edit.setVisible(rejected or reserved)
+        self.status_labels["lifted_date"].setVisible(reserved)
+        self.lifted_date.setVisible(reserved)
         self.status_labels["order_date"].setVisible(approved)
         self.order_date.setVisible(approved)
         self.status_labels["not_yet"].setVisible(approved)
@@ -940,7 +969,7 @@ class StatusDialog(QDialog):
         selection = self.history_table.selectionModel().selectedRows()
         if not selection:
             return
-        if not confirm(self, self.translator, self.translator.t("confirm_delete")):
+        if not confirm_delete(self, self.translator, self.repo):
             return
         history_id = self.history_table.item(selection[0].row(), 0).data(Qt.ItemDataRole.UserRole)
         self.repo.delete_history_entry(int(history_id))
@@ -955,7 +984,8 @@ class StatusDialog(QDialog):
         self.status_labels["resubmit_bordereau"].setText(self.translator.t("resubmission_bordereau"))
         self.status_labels["return_date"].setText(self.translator.t("return_or_validation_date"))
         self.status_labels["response_bordereau"].setText(self.translator.t("response_bordereau"))
-        self.status_labels["reason"].setText(self.translator.t("reason_if_rejected"))
+        self.status_labels["lifted_date"].setText(self.translator.t("reservations_lifted"))
+        self.lifted_date.na_check.setText(self.translator.t("not_yet"))
         self.status_labels["order_date"].setText(self.translator.t("order_date_optional"))
         self.status_labels["not_yet"].setText(self.translator.t("not_yet"))
         self.not_yet_check.setText(self.translator.t("not_yet"))
@@ -990,6 +1020,7 @@ class StatusDialog(QDialog):
                     qdate_to_db(self.order_date.date()),
                     self.not_yet_check.isChecked(),
                     self.response_bordereau_edit.text(),
+                    self.lifted_date.db_value(),
                 )
         except ValueError as exc:
             QMessageBox.warning(self, self.translator.t("warning"), self.translator.t(str(exc)))
@@ -1260,7 +1291,7 @@ class LogisticsDialog(QDialog):
     def delete_current_shipment(self) -> None:
         if self.selected_shipment_id is None:
             return
-        if not confirm(self, self.translator, self.translator.t("confirm_delete")):
+        if not confirm_delete(self, self.translator, self.repo):
             return
         self.repo.delete_shipment(self.fiche_id, self.selected_shipment_id)
         self.refresh_shipments()
@@ -2269,6 +2300,7 @@ class MainWindow(QMainWindow):
             self.system_menu.addAction(action)
         self.system_menu.addSeparator()
         self._create_display_menu()
+        self.answer_days_action = self.system_menu.addAction(icon("order"), "", self.choose_answer_days)
         self.system_menu.addSeparator()
         self.system_menu.addAction(self.exit_action)
         for action, name in (
@@ -2461,6 +2493,13 @@ class MainWindow(QMainWindow):
         self.run_daily_backup()
         self.check_drive_updates_on_startup()
 
+    def choose_answer_days(self) -> None:
+        question = for_project(self.translator, self.project, self.t("answer_days_question"))
+        days, accepted = QInputDialog.getInt(self, self.t("answer_days"), question, self.repo.answer_days(), 0, 365)
+        if accepted:
+            self.repo.set_answer_days(days)
+            self.refresh_all()
+
     def set_display_size(self, size: int) -> None:
         if size == display.chosen_size(self.settings):
             return
@@ -2540,6 +2579,7 @@ class MainWindow(QMainWindow):
         self.open_folder_action.setText(self.t("open_data_folder"))
         self.exit_action.setText(self.t("exit"))
         self.display_menu.setTitle(self.t("display_size"))
+        self.answer_days_action.setText(self.t("answer_days"))
         self.display_actions[display.AUTOMATIC].setText(self.t("display_automatic"))
         self.help_menu.setTitle(self.t("help_menu"))
         self.guide_action.setText(self.t("user_guide"))
@@ -2721,14 +2761,7 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage(self.t("backup_failed", error=error_text(self.translator, exc)), 8000)
 
     def _safety_backup(self, reason: str) -> bool:
-        """Backup before a destructive action; the action must stop when this returns False."""
-        try:
-            backups.safety_backup(self.repo, reason)
-            return True
-        except Exception as exc:
-            logger.exception("Safety backup failed")
-            QMessageBox.warning(self, self.t("error"), self.t("backup_failed", error=error_text(self.translator, exc)))
-            return False
+        return safety_backup(self, self.translator, self.repo, reason)
 
     def backup_database(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -2866,8 +2899,13 @@ class MainWindow(QMainWindow):
             table.populate(self.translator, snapshot.tabs[tab_id], self.status_icons)
             title = f"{self.t(TAB_TITLE_KEYS[tab_id])} ({len(snapshot.tabs[tab_id])})"
             self.tabs_widget.setTabText(TAB_ORDER.index(tab_id), title)
-        late = snapshot.stats["late"]
-        self.late_label.setText(self.t("late_shipments", count=late) if late else "")
+        warnings = [
+            ("late_shipments", snapshot.stats["late"]),
+            ("late_answers", snapshot.stats["no_answer"]),
+            ("open_reservations", len(snapshot.tabs["reservations"])),
+        ]
+        days = self.repo.answer_days()
+        self.late_label.setText("     ".join(self.t(key, count=count, days=days) for key, count in warnings if count))
         self._rebuild_search_catalog(snapshot)
         self._apply_search_filter()
         self._refresh_row_buttons()
@@ -2899,7 +2937,7 @@ class MainWindow(QMainWindow):
             self.open_order_dialog(row.fiche_id)
         elif tab_id == "all_articles" and row.fiche_id and (row.has_order or row.stage == 4):
             self.open_logistics_dialog(row.fiche_id)
-        elif tab_id in {"submitted", "in_progress", "rejected", "not_ordered"}:
+        elif tab_id in {"submitted", "in_progress", "rejected", "reservations", "not_ordered"}:
             self.open_status_dialog(row.fiche_id or row.item_id)
         elif tab_id in {"ordered", "shipped", "in_transit", "delivered"} or (tab_id == "all_articles" and row.fiche_id):
             target = row.fiche_id or row.item_id
@@ -2988,11 +3026,10 @@ class MainWindow(QMainWindow):
         ref_ids = [row.ref_id or row.item_id for row in rows if row.kind == "ref"]
         fiche_ids = [row.fiche_id or row.item_id for row in rows if row.kind == "fiche"]
         linked = self.repo.count_fiches_for_refs(ref_ids) if ref_ids else 0
-        lines = [self.t("confirm_delete"), self.t("confirm_delete_count", count=len(rows))]
+        details = [self.t("confirm_delete_count", count=len(rows))]
         if linked:
-            lines.append(self.t("confirm_delete_linked", fiches=linked))
-        lines.append(self.t("safety_backup_note"))
-        if not confirm(self, self.translator, "\n\n".join(lines)) or not self._safety_backup("Delete"):
+            details.append(self.t("confirm_delete_linked", fiches=linked))
+        if not confirm_delete(self, self.translator, self.repo, *details):
             return
         if ref_ids:
             self.repo.delete_refs(ref_ids)

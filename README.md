@@ -34,6 +34,7 @@
 - **Orders**: what is approved and still not ordered.
 - **Containers**: several for each file, one shared by several files, departure, ETA, port and site dates, delays in red, and the tracking page of ten carriers.
 - **Import** of the list of articles from Excel, and **reports** in Excel and Word, in the language of the interface.
+- **Warnings**: answers that take longer than your contract allows, reservations not yet lifted (approval B), and containers arrived, for example 3/5.
 - **Backups**, restore, and updates over the internet.
 
 | The containers of a file | Arabic interface |

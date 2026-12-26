@@ -4,6 +4,7 @@
 # Private: data, and files of the owner
 /Archives/
 /Documents/
+/android/
 *.db
 *.db-*
 *.sqlite

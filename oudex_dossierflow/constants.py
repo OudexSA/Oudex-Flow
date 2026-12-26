@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_TITLE = "Oudex Flow"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.1.0"
 # The numbers started again from 1.0.0 after 4.5.2. Programs 4.x only accept a higher number, so each version
 # is also offered to them under this one, which never changes. Do not use 4.0 to 4.5 again.
 BRIDGE_VERSION = "4.5.3"
@@ -36,6 +36,7 @@ TAB_ORDER = [
     "not_submitted",
     "in_progress",
     "rejected",
+    "reservations",
     "not_ordered",
     "ordered",
     "shipped",
@@ -49,12 +50,17 @@ TAB_DEFINITIONS = {
     "not_submitted": ["code_ref", "designation", "remarks"],
     "in_progress": ["code_ref", "fn_code", "designation", "revision", "sent_date", "bordereau", "waiting_days"],
     "rejected": ["code_ref", "fn_code", "designation", "revision", "return_date", "reason"],
+    "reservations": ["code_ref", "fn_code", "designation", "revision", "validation_date", "reservations", "waiting_days"],
     "not_ordered": ["code_ref", "fn_code", "designation", "revision", "validation_date", "purchase_state"],
     "ordered": ["code_ref", "fn_code", "designation", "revision", "validation_date", "order_date"],
     "shipped": ["code_ref", "fn_code", "designation", "container_count", "last_departure", "last_site", "remark", "shared_with"],
-    "in_transit": ["code_ref", "fn_code", "designation", "container_count", "last_departure", "eta", "days_late", "remark", "shared_with"],
+    "in_transit": ["code_ref", "fn_code", "designation", "container_count", "arrived_count", "last_departure", "eta", "days_late", "remark", "shared_with"],
     "delivered": ["code_ref", "fn_code", "designation", "container_count", "last_departure", "last_site", "remark", "shared_with"],
 }
+
+# Days without an answer before a warning, until the project has its own number. 0: no warning.
+ANSWER_DAYS = 30
+ANSWER_SOON = 7   # days before the limit
 
 STATS_ORDER = [
     ("non_soumis", "stat_non_soumis", "#2dd4bf"),

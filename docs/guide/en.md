@@ -81,6 +81,10 @@ The name of the project in use is beside the title Oudex Flow, at the top of the
 
 > important: Look at the name of the project before you restore a backup or empty the database: only that project is replaced.
 
+## Time to answer
+
+In [[tab_in_progress]], [[waiting_days]] turns orange, then red when an answer takes too long. The limit is 30 days. To use that of your contract, open the menu [[settings]], [[answer_days]]. Each project has its own.
+
 ## Display size
 
 On a small screen, open the menu [[settings]], [[display_size]], and choose a percentage. [[display_automatic]] does it by itself.
@@ -144,10 +148,14 @@ The file appears in [[tab_in_progress]], where [[waiting_days]] counts the days 
 
 | Decision | Effect |
 | [[decision_approved_a]] | The file goes to [[tab_not_ordered]], or to [[tab_ordered]] when a date of order is given |
-| [[decision_approved_b]] | The same, with remarks |
+| [[decision_approved_b]] | The same, and the file stays in [[tab_reservations]] until its reservations are lifted |
 | [[decision_rejected_c]] | The file goes to [[tab_rejected]]. The reason is required |
 
 > note: A file that already has containers cannot be rejected. Delete its containers first.
+
+## Follow the reservations
+
+For [[decision_approved_b]], write what the reviewer asks in [[reservations]]. The file then appears in [[tab_reservations]], even when it is ordered or delivered. When the reviewer accepts your answer, double-click the file there, fill in [[reservations_lifted]] and click OK.
 
 ## Submit a rejected file again
 
@@ -155,7 +163,7 @@ The file appears in [[tab_in_progress]], where [[waiting_days]] counts the days 
 2. Keep the decision [[decision_in_progress]], then fill in the new date and reference.
 3. Click OK.
 
-A new file is created for the new revision. The rejected one stays in the history.
+A new file is created for the new revision. The rejected one stays in [[tab_submitted]], and no longer counts as rejected.
 
 ## Record the order
 
@@ -195,8 +203,8 @@ When the same container carries several files, record it in each one. The column
 
 ![transit] A container is late
 (1) The number of files on their way
-(2) [[eta]] and [[days_late]] are red when a container is late
-(3) The number of late files, always visible
+(2) [[eta]] and [[days_late]] are red when a container is late. [[arrived_count]] says how many containers of the file have arrived, 1/2 for example
+(3) What needs attention, always visible
 
 A container is late when its [[eta]] is past and it has neither a date of arrival at the port nor on site. The file goes to [[tab_delivered]] when **all** its containers have a date of arrival on site.
 

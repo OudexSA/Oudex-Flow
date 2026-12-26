@@ -11,7 +11,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .constants import DECISIONS
+from .constants import ANSWER_DAYS, ANSWER_SOON, DECISIONS
 from .utils import (
     coalesce_text,
     date_db_to_display,
@@ -40,6 +40,8 @@ LEGACY_STATUS_MAP = {
 }
 
 BRIDGE_UPDATE_NOTICE_CODE = "000-MAJ-OUDEX-FLOW"
+# In a query on fiches: the article was not sent again since. A rejection followed by a new submission is history.
+LAST_SUBMISSION = "NOT EXISTS (SELECT 1 FROM fiches newer WHERE newer.ref_id = fiches.ref_id AND newer.id > fiches.id)"
 
 
 def _unique_texts(values: list[str]) -> list[str]:
@@ -236,6 +238,8 @@ class DossierFlowRepository:
             )
             """
         )
+        # Choices that belong to the project, so they travel with its database.
+        self.cur.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT)")
         self._repair_legacy_fiches_unique_old_references()
         self._ensure_note_column()
         self._ensure_fiche_response_fields()
@@ -289,6 +293,20 @@ class DossierFlowRepository:
         columns = self.table_columns("fiches")
         if "ref_bordereau_retour" not in columns:
             self.cur.execute("ALTER TABLE fiches ADD COLUMN ref_bordereau_retour TEXT")
+        if "date_levee" not in columns:   # when the reservations of an approval B were lifted
+            self.cur.execute("ALTER TABLE fiches ADD COLUMN date_levee TEXT")
+
+    def answer_days(self) -> int:
+        """Days without an answer before a warning; 0 means no warning."""
+        row = self.cur.execute("SELECT value FROM settings WHERE name='answer_days'").fetchone()
+        try:
+            return max(0, int(row["value"])) if row else ANSWER_DAYS
+        except (TypeError, ValueError):
+            return ANSWER_DAYS
+
+    def set_answer_days(self, days: int) -> None:
+        self.cur.execute("INSERT OR REPLACE INTO settings (name, value) VALUES ('answer_days', ?)", (str(max(0, int(days))),))
+        self.conn.commit()
 
     def _quote_ident(self, value: str) -> str:
         return '"' + str(value).replace('"', '""') + '"'
@@ -1026,7 +1044,9 @@ class DossierFlowRepository:
         order_date: str | None,
         mark_not_yet: bool,
         response_bordereau: str = "",
+        lifted_date: str | None = None,
     ) -> None:
+        """For an approval B, reason holds the reservations and lifted_date the day they were lifted."""
         self.cur.execute(
             "SELECT revision, statut, motif, date_retour FROM fiches WHERE id=?",
             (fiche_id,),
@@ -1070,6 +1090,7 @@ class DossierFlowRepository:
             final_response_bordereau = coalesce_text(response_bordereau)
         elif decision_code in {"approved_a", "approved_b"}:
             final_stage = 3
+            final_reason = coalesce_text(reason) if decision_code == "approved_b" else ""
             final_return_date = return_date
             final_order_date = None if mark_not_yet else order_date
             final_response_bordereau = coalesce_text(response_bordereau)
@@ -1079,7 +1100,7 @@ class DossierFlowRepository:
         self.cur.execute(
             """
             UPDATE fiches
-            SET revision=?, stage=?, statut=?, motif=?, date_retour=?, ref_bordereau_retour=?, date_commande=?
+            SET revision=?, stage=?, statut=?, motif=?, date_retour=?, ref_bordereau_retour=?, date_commande=?, date_levee=?
             WHERE id=?
             """,
             (
@@ -1090,6 +1111,7 @@ class DossierFlowRepository:
                 final_return_date,
                 final_response_bordereau,
                 final_order_date,
+                lifted_date if decision_code == "approved_b" else None,
                 fiche_id,
             ),
         )
@@ -1156,6 +1178,12 @@ class DossierFlowRepository:
             site_date,
             coalesce_text(note),
         )
+        container = payload[0]
+        others = [row for row in self.fetch_shipments(fiche_id) if row["id"] != shipment_id]
+        before = next((normalize_container(row["container_num"]) for row in self.fetch_shipments(fiche_id) if row["id"] == shipment_id), None)
+        # A number that was already there twice does not prevent the correction of the other fields.
+        if container != before and any(ch.isalnum() for ch in container) and any(normalize_container(row["container_num"]) == container for row in others):
+            raise ValueError("duplicate_container")
         if shipment_id:
             self.cur.execute(
                 """
@@ -1168,11 +1196,6 @@ class DossierFlowRepository:
             )
             saved_id = shipment_id
         else:
-            container = payload[0]
-            if any(ch.isalnum() for ch in container) and any(
-                normalize_container(row["container_num"]) == container for row in self.fetch_shipments(fiche_id)
-            ):
-                raise ValueError("duplicate_container")
             self.cur.execute(
                 """
                 INSERT INTO shipments (
@@ -1355,6 +1378,7 @@ class DossierFlowRepository:
             "not_submitted": [],
             "in_progress": [],
             "rejected": [],
+            "reservations": [],
             "not_ordered": [],
             "ordered": [],
             "shipped": [],
@@ -1370,6 +1394,7 @@ class DossierFlowRepository:
             "en_transit": 0,
             "livre_site": 0,
             "late": 0,
+            "no_answer": 0,
         }
 
         shipment_terms_by_fiche: dict[int, dict[str, list[str]]] = {}
@@ -1455,7 +1480,7 @@ class DossierFlowRepository:
         self.cur.execute("SELECT COUNT(*) FROM fiches WHERE stage=1")
         stats["en_cours"] = int(self.cur.fetchone()[0])
 
-        self.cur.execute("SELECT COUNT(*) FROM fiches WHERE stage=2")
+        self.cur.execute(f"SELECT COUNT(*) FROM fiches WHERE stage=2 AND {LAST_SUBMISSION}")
         stats["rejetes"] = int(self.cur.fetchone()[0])
 
         self.cur.execute("SELECT COUNT(*) FROM fiches WHERE stage=3 AND (date_commande IS NULL OR TRIM(date_commande)='')")
@@ -1590,6 +1615,9 @@ class DossierFlowRepository:
         )
         fiches = sorted(self.cur.fetchall(), key=lambda row: fn_sort_key(row["fn_code"]))
         container_index = self.build_container_index()
+        answer_days = self.answer_days()
+        self.cur.execute(f"SELECT id FROM fiches WHERE NOT ({LAST_SUBMISSION})")
+        sent_again = {int(row["id"]) for row in self.cur.fetchall()}
 
         for fiche in fiches:
             fiche_id = int(fiche["id"])
@@ -1651,8 +1679,13 @@ class DossierFlowRepository:
                 )
             )
 
-            if stage == 1:
-                tabs["in_progress"].append(
+            open_reservations = (
+                stage >= 3 and fiche_id not in sent_again
+                and self.normalize_status_code(fiche["statut"]) == "approved_b" and not coalesce_text(fiche["date_levee"])
+            )
+            if open_reservations:
+                since = _days_since(fiche["date_retour"], today)
+                tabs["reservations"].append(
                     DashboardRow(
                         **common,
                         values=[
@@ -1660,14 +1693,34 @@ class DossierFlowRepository:
                             fn_code,
                             coalesce_text(fiche["designation_snap"]),
                             coalesce_text(fiche["revision"]),
-                            date_db_to_display(fiche["date_envoi"]),
-                            coalesce_text(fiche["ref_bordereau"]),
+                            date_db_to_display(fiche["date_retour"]),
+                            coalesce_text(fiche["motif"]),
+                            "" if since is None else str(max(0, since)),
                         ],
                     )
                 )
+
+            if stage == 1:
                 waiting = _days_since(fiche["date_envoi"], today)
-                tabs["in_progress"][-1].values.append("" if waiting is None else str(max(0, waiting)))
-            elif stage == 2:
+                answer = ""
+                if answer_days and waiting is not None:
+                    answer = "late" if waiting > answer_days else "soon" if waiting > answer_days - ANSWER_SOON else ""
+                stats["no_answer"] += int(answer == "late")
+                tabs["in_progress"].append(
+                    DashboardRow(
+                        **{**common, "context": {**common["context"], "answer": answer}},
+                        values=[
+                            coalesce_text(fiche["code_ref"]),
+                            fn_code,
+                            coalesce_text(fiche["designation_snap"]),
+                            coalesce_text(fiche["revision"]),
+                            date_db_to_display(fiche["date_envoi"]),
+                            coalesce_text(fiche["ref_bordereau"]),
+                            "" if waiting is None else str(max(0, waiting)),
+                        ],
+                    )
+                )
+            elif stage == 2 and fiche_id not in sent_again:
                 tabs["rejected"].append(
                     DashboardRow(
                         **common,
@@ -1714,7 +1767,7 @@ class DossierFlowRepository:
 
             if stage == 4:
                 self.cur.execute(
-                    "SELECT COUNT(id) AS cnt, MAX(date_expedition) AS last_exp, MAX(date_site) AS last_site FROM shipments WHERE fiche_id=?",
+                    "SELECT COUNT(id) AS cnt, COUNT(NULLIF(TRIM(date_site), '')) AS arrived, MAX(date_expedition) AS last_exp, MAX(date_site) AS last_site FROM shipments WHERE fiche_id=?",
                     (fiche_id,),
                 )
                 aggregate = self.cur.fetchone()
@@ -1759,7 +1812,9 @@ class DossierFlowRepository:
                 transit_row = DashboardRow(
                     **{**common, "context": {**common["context"], "late": days_late > 0}},
                     values=[
-                        *shipment_row.values[:5],
+                        *shipment_row.values[:4],
+                        f"{int(aggregate['arrived'] or 0)}/{count}",
+                        shipment_row.values[4],
                         date_db_to_display(pending["next_eta"]),
                         str(days_late) if days_late else "",
                         *shipment_row.values[6:],
