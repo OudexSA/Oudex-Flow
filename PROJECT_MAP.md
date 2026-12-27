@@ -35,7 +35,7 @@ The app starts maximized/full screen from the main window and stores the active 
 - Database path utilities: `oudex_dossierflow/utils.py`
 - Installer script: `OudexDossierFlow.iss`
 - Build script: `build_installer.ps1`
-- Windows icon: `OudexDossierFlow.ico`, made from `assets/icon.svg`
+- Windows icon: `OudexDossierFlow.ico`, made from `assets/panda.png`
 
 Important:
 
@@ -218,7 +218,7 @@ Important:
 - `build_installer.ps1`: installer in `installer_out`. With `manifest.private.json` it is internal (`Oudex Flow Setup.exe`), without it public (`Oudex_Flow_Setup_<version>.exe`).
 - `tools/make_release.py`: both editions, each from its own clean copy, sources, SHA-256 sums and the updated shared manifest, in `release/<version>`. `PUBLISHED` lists what goes to GitHub; a private value in it stops the release.
 - `tools/make_user_guides.py` prints the guides of `docs/guide/<language>.md`; `tools/guide_pictures.py` takes their pictures on the invented data of `tools/make_demo_database.py`. Do it after each change of version or window.
-- `tools/make_icon.py` makes the icon files from `assets/icon.svg`; `tools/make_notices.py` the licences of the libraries.
+- `tools/make_icon.py` makes the icon files, the banner and the social preview from `assets/panda.png`; `tools/make_notices.py` the licences of the libraries.
 - The installer sets the previous `_internal` folder aside and restores it on failure.
 
 ## 12. File Naming Rules

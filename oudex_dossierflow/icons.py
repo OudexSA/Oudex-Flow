@@ -29,7 +29,7 @@ GLYPHS = {
 }
 
 
-def icon(name: str, color: str = "#dce7f5", disabled: str = "#5f6f88") -> QIcon:
+def icon(name: str, color: str = "#EFE8DD", disabled: str = "#787168") -> QIcon:
     """An empty icon where neither font exists: the button keeps its text."""
     family = next((font for font in FONTS if font in QFontDatabase.families()), None)
     result = QIcon()

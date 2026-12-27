@@ -367,9 +367,9 @@ class StatCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setProperty("active", False)
         self.setStyleSheet(
-            "QFrame#StatsCard { background: #1A2540; border: 1px solid rgba(255,255,255,0.10); "
+            "QFrame#StatsCard { background: #33302D; border: 1px solid rgba(255,255,255,0.10); "
             f"border-bottom: 3px solid {color}; border-radius: 12px; }}"
-            f"QFrame#StatsCard:hover, QFrame#StatsCard[active=\"true\"] {{ background: #22335A; border-color: {color}; }}"
+            f"QFrame#StatsCard:hover, QFrame#StatsCard[active=\"true\"] {{ background: #46413B; border-color: {color}; }}"
         )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 6, 12, 6)
@@ -379,8 +379,8 @@ class StatCard(QFrame):
         self.title_label = QLabel()
         self.value_label = QLabel("0")
         self.title_label.setObjectName("MutedLabel")
-        self.title_label.setStyleSheet("font-size: 8.1pt; font-weight: 600; color: #a7b4c8;")
-        self.value_label.setStyleSheet("font-size: 14.5pt; font-weight: 800; color: #f3f6fb;")
+        self.title_label.setStyleSheet("font-size: 8.1pt; font-weight: 600; color: #BFB6AA;")
+        self.value_label.setStyleSheet("font-size: 14.5pt; font-weight: 800; color: #FAF7F2;")
         text_block.addWidget(self.title_label)
         text_block.addWidget(self.value_label)
         layout.addLayout(text_block, 1)
@@ -432,7 +432,7 @@ class DataTable(QTableWidget):
         if self._translator is None or any(not self.isRowHidden(row) for row in range(self.rowCount())):
             return
         painter = QPainter(self.viewport())
-        painter.setPen(QColor("#9AAAC0"))
+        painter.setPen(QColor("#B0A79B"))
         text = self._translator.t("no_results" if self.rowCount() else "no_items")
         painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, text)
 
@@ -821,7 +821,7 @@ class StatusDialog(QDialog):
         self.resize(560, 620)
         root = QVBoxLayout(self)
         self.current_rev_label = QLabel()
-        self.current_rev_label.setStyleSheet("font-size: 14pt; font-weight: 700; color: #8fb3ff;")
+        self.current_rev_label.setStyleSheet("font-size: 14pt; font-weight: 700; color: #EBDCC3;")
         root.addWidget(self.current_rev_label)
 
         self.form = QFormLayout()
@@ -870,7 +870,7 @@ class StatusDialog(QDialog):
         self.not_yet_check.toggled.connect(lambda checked: self.order_date.setEnabled(not checked))
 
         history_title = QLabel()
-        history_title.setStyleSheet("font-weight: 700; color: #dbe7f8;")
+        history_title.setStyleSheet("font-weight: 700; color: #EFE8DD;")
         root.addWidget(history_title)
         self.history_title = history_title
 
@@ -1043,7 +1043,7 @@ class LogisticsDialog(QDialog):
 
         self.title_label = QLabel()
         self.subtitle_label = QLabel()
-        self.title_label.setStyleSheet("font-size: 16pt; font-weight: 800; color: #8fb3ff;")
+        self.title_label.setStyleSheet("font-size: 16pt; font-weight: 800; color: #EBDCC3;")
         self.subtitle_label.setWordWrap(True)
         root.addWidget(self.title_label)
         root.addWidget(self.subtitle_label)
@@ -1422,7 +1422,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.overall_status_value.setWordWrap(True)
 
         for header in (self.local_title, self.remote_title, self.status_title, self.action_title):
-            header.setStyleSheet("font-weight:700; color:#A7B4C8;")
+            header.setStyleSheet("font-weight:700; color:#BFB6AA;")
 
         program_box = QVBoxLayout()
         program_box.setContentsMargins(0, 0, 0, 0)
@@ -1483,8 +1483,8 @@ class DriveDatabaseUpdateDialog(QDialog):
         status_grid.setHorizontalSpacing(14)
         status_grid.setVerticalSpacing(8)
         self.overall_status_title = QLabel()
-        self.overall_status_title.setStyleSheet("font-weight:700; color:#A7B4C8;")
-        self.notes_title.setStyleSheet("font-weight:700; color:#A7B4C8;")
+        self.overall_status_title.setStyleSheet("font-weight:700; color:#BFB6AA;")
+        self.notes_title.setStyleSheet("font-weight:700; color:#BFB6AA;")
         status_grid.addWidget(self.overall_status_title, 0, 0)
         status_grid.addWidget(self.overall_status_value, 0, 1)
         status_grid.addWidget(self.notes_title, 1, 0)
@@ -1869,7 +1869,7 @@ class MainWindow(QMainWindow):
         button.setFixedHeight(34)
         button.setSizePolicy(QSizePolicy.Policy.Expanding if expand else QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         if icon_name:
-            button.setIcon(icon(icon_name))
+            button.setIcon(icon(icon_name, "#1C1A18") if accent else icon(icon_name))
             button.setIconSize(QSize(16, 16))
         style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if icon_name else Qt.ToolButtonStyle.ToolButtonTextOnly
         button.setToolButtonStyle(style)
@@ -1973,8 +1973,8 @@ class MainWindow(QMainWindow):
         header_layout.setContentsMargins(2, 0, 2, 0)
         header_layout.setSpacing(8)
         self.header_icon_label = QLabel()
-        self.header_icon_label.setPixmap(self.app_icon.pixmap(QSize(40, 40), self.devicePixelRatioF()))
-        self.header_icon_label.setFixedSize(40, 40)
+        self.header_icon_label.setPixmap(QIcon(resource_path("assets/mark.png")).pixmap(QSize(48, 48), self.devicePixelRatioF()))
+        self.header_icon_label.setFixedSize(48, 48)
         self.header_icon_label.setScaledContents(True)
         title_block = QVBoxLayout()
         title_block.setContentsMargins(0, 0, 0, 0)
@@ -1990,8 +1990,8 @@ class MainWindow(QMainWindow):
         self.project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.project_button.setStyleSheet(
             "QToolButton#ProjectName { background: transparent; border: none; border-radius: 6px; padding: 0 8px;"
-            " font-size: 12pt; font-weight: 600; color: #8fb3ff; }"
-            "QToolButton#ProjectName:hover, QToolButton#ProjectName:pressed { background: #243352; }"
+            " font-size: 12pt; font-weight: 600; color: #EBDCC3; }"
+            "QToolButton#ProjectName:hover, QToolButton#ProjectName:pressed { background: #423E39; }"
             "QToolButton#ProjectName::menu-indicator { image: none; width: 0; }"
         )
         self.project_menu = QMenu(self)
@@ -2014,12 +2014,12 @@ class MainWindow(QMainWindow):
         contact = drive_update.contact_details()
         self.developer_title = ExternalLinkLabel(url=contact["page"])
         self.developer_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.developer_title.setStyleSheet("font-size:8.4pt; font-weight:600; color:#d0d8ea;")
+        self.developer_title.setStyleSheet("font-size:8.4pt; font-weight:600; color:#DDD4C8;")
         self.developer_mail = ExternalLinkLabel(contact["email"], f"mailto:{contact['email']}")
         self.developer_mail.setVisible(bool(contact["email"]))
         self._contact_page = contact["page"]
         self.developer_mail.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.developer_mail.setStyleSheet("font-size:8pt; color:#8ea0bd;")
+        self.developer_mail.setStyleSheet("font-size:8pt; color:#A79E92;")
         self.developer_mail.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         developer_layout.addWidget(self.developer_title)
         developer_layout.addWidget(self.developer_mail)

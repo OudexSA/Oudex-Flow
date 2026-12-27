@@ -20,7 +20,7 @@ from .utils import coalesce_text, date_db_to_display, fn_sort_key, natural_key, 
 
 
 # The colours of the icon, on paper.
-NAVY, BLUE, BAND, LINE = "#14304F", "#1F7FD1", "#EEF5FC", "#C3D3E4"
+INK, BRONZE, CREAM, BAND, LINE = "#1F1D1B", "#8C6D46", "#F1E8DA", "#FAF5EC", "#DDD2C2"
 LOGO = "assets/logo.png"
 
 
@@ -30,7 +30,7 @@ class ExportSheetSpec:
     title: str   # above the table, in Word
     headers: list[str]
     rows: list[list[str]]
-    accent: str = BLUE   # of the state, as in the window
+    accent: str = BRONZE   # of the state, as in the window
     center_columns: tuple[int, ...] = ()
     merge_columns: tuple[int, ...] = ()
     date_columns: tuple[int, ...] = ()
@@ -385,11 +385,11 @@ def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translat
             worksheet.set_tab_color(spec.accent)
             worksheet.hide_gridlines(2)
             header_fmt = cell_format(
-                bold=True, align="center", bg_color=NAVY, font_color="white", border_color=NAVY, bottom=5, bottom_color=spec.accent
+                bold=True, align="center", bg_color=INK, font_color="white", border_color=INK, bottom=5, bottom_color=spec.accent
             )
             # The logo and the title are for paper: in the sheet, the first row stays that of the headers.
             sheet_title = spec.name.replace("&", "&&")
-            worksheet.set_header(f'&L&G&C&"Calibri,Bold"&14&K{NAVY[1:]}{printed_title} - {sheet_title}&R&9{printed_date}', {"image_left": resource_path(LOGO)})
+            worksheet.set_header(f'&L&G&C&"Calibri,Bold"&14&K{INK[1:]}{printed_title} - {sheet_title}&R&9{printed_date}', {"image_left": resource_path(LOGO)})
             worksheet.set_footer("&C&9&P / &N")
             worksheet.set_margins(left=0.4, right=0.4, top=0.9, bottom=0.6)
 
@@ -424,7 +424,7 @@ def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translat
                     if column_index in spec.center_columns:
                         look["align"] = "center"
                     if column_index == 0:
-                        look.update(bold=True, font_color=NAVY)
+                        look.update(bold=True, font_color=INK)
                     elif column_index in spec.status_columns and value in status_colors:
                         look.update(bold=True, font_color=status_colors[value])
                     day = _iso_date(value) if column_index in spec.date_columns else None
@@ -440,7 +440,7 @@ def export_to_excel(repo: DossierFlowRepository, path: str, translator: Translat
                     if column_index in spec.center_columns:
                         look["align"] = "center"
                     if column_index == 0:
-                        look.update(bold=True, font_color=NAVY)
+                        look.update(bold=True, font_color=INK)
                     merge_fmt = cell_format(**look)
                     worksheet.merge_range(start + 1, column_index, end + 1, column_index, "", merge_fmt)
                     worksheet.write_string(start + 1, column_index, _on_one_line(spec.rows[start][column_index]), merge_fmt)
@@ -512,7 +512,7 @@ def _word_table_title(document: Any, translator: Translator, text: str, accent: 
     line = parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="12" w:space="2" w:color="{accent.lstrip("#").upper()}"/></w:pBdr>')
     title._p.pPr.find(qn("w:spacing")).addprevious(line)
     font = title.runs[0].font
-    font.name, font.size, font.bold, font.cs_bold, font.color.rgb = "Calibri", Pt(14), True, True, _rgb(NAVY)
+    font.name, font.size, font.bold, font.cs_bold, font.color.rgb = "Calibri", Pt(14), True, True, _rgb(INK)
     fonts = title.runs[0]._r.rPr.rFonts
     fonts.set(qn("w:cs"), "Calibri")
     size = OxmlElement("w:szCs")   # Arabic letters have their own size
@@ -532,16 +532,16 @@ def _word_page_frame(section: Any, translator: Translator, title: str) -> None:
     parts = (Mm(14), usable - Mm(14) - Mm(50), Mm(50))
     for column, cell, width in zip(top.columns, top.rows[0].cells, parts):
         column.width = cell.width = width
-        _shade(cell, NAVY)
+        _shade(cell, CREAM)   # the icon is black and cream: it needs a light ground
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
     logo, name, day = (cell.paragraphs[0] for cell in top.rows[0].cells)
     logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
     logo.add_run().add_picture(resource_path(LOGO), height=Mm(9))
     run = name.add_run(title)
-    run.font.size, run.font.bold, run.font.color.rgb = Pt(15), True, RGBColor(255, 255, 255)
+    run.font.size, run.font.bold, run.font.color.rgb = Pt(15), True, _rgb(INK)
     day.alignment = WD_ALIGN_PARAGRAPH.CENTER
     run = day.add_run(f"{datetime.now():%d/%m/%Y %H:%M}")
-    run.font.color.rgb = RGBColor(255, 255, 255)
+    run.font.color.rgb = _rgb(INK)
     section.header.paragraphs[0]._p.getparent().remove(section.header.paragraphs[0]._p)
     section.header.add_paragraph().paragraph_format.line_spacing = Pt(4)   # Word wants a paragraph after a table
 
@@ -614,7 +614,7 @@ def export_to_word(repo: DossierFlowRepository, path: str, translator: Translato
                 if row_index == 0 or column_index in spec.center_columns:
                     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 if row_index == 0:
-                    _shade(cell, NAVY)
+                    _shade(cell, INK)
                 elif row_index % 2 == 0:
                     _shade(cell, BAND)
                 if font is None:
@@ -623,7 +623,7 @@ def export_to_word(repo: DossierFlowRepository, path: str, translator: Translato
                 if row_index == 0:
                     font.bold, font.color.rgb = True, RGBColor(255, 255, 255)
                 elif column_index == 0:
-                    font.bold, font.color.rgb = True, _rgb(NAVY)
+                    font.bold, font.color.rgb = True, _rgb(INK)
                 elif column_index in spec.status_columns and value in status_colors:
                     font.bold, font.color.rgb = True, _rgb(status_colors[value])
     document.save(path)

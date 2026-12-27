@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — 2026-12-27
+
+- New icon: a panda, without a square behind it.
+- The windows, the Excel and Word files and the guide take the colours of the icon: charcoal, cream and bronze. The colours of the states do not change.
+
 ## 1.1.0 — 2026-12-26
 
 - Corrected: a rejected file that was sent again still counted as rejected, even after its approval. It now stays in *Submitted* only. Excel, Word and the figures follow the same rule.

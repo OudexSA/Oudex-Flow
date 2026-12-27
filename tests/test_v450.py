@@ -389,7 +389,7 @@ class ExportTests(RepoTestCase):
             export_to_excel(self.repo, str(excel), Translator(language), "NORD & SUD")
             export_to_word(self.repo, str(word), Translator(language), "NORD & SUD")
             sheet = load_workbook(excel).worksheets[0]
-            self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF14304F")
+            self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF1F1D1B")
             with zipfile.ZipFile(excel) as package:
                 self.assertIn("NORD &amp;&amp; SUD", package.read("xl/worksheets/sheet1.xml").decode())
                 self.assertTrue([name for name in package.namelist() if name.startswith("xl/media/")])

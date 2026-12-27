@@ -1,20 +1,23 @@
-"""Make the icons of the program from assets/icon.svg.
+"""Make the pictures of the program from assets/panda.png, its icon: a free shape, nothing behind it.
 
 usage: python tools/make_icon.py
 
-Writes OudexDossierFlow.ico (Windows, every size) and assets/icon.png (README, guides)
-and assets/chevron.png (interface) and assets/logo.png (Excel and Word files).
+OudexDossierFlow.ico     Windows, every size
+assets/icon.png          guides
+assets/logo.png          Excel and Word files
+assets/mark.png          inside the windows, with a light edge: they are dark, and so are the ears
+assets/chevron.png       arrow of the lists
+docs/banner.svg          README; docs/social-preview.png is for the settings of the repository on GitHub
 """
 from __future__ import annotations
 
-import os
+import base64
+import math
 import struct
 import sys
 from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen  # noqa: E402
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
@@ -23,11 +26,67 @@ SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def render(size: int) -> QImage:
+    picture = QImage(str(ROOT / "assets" / "panda.png")).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    while picture.width() > 2 * size:   # in steps: each point of the result is a mean of those it covers
+        half = max(size, picture.width() // 2)
+        picture = picture.scaled(half, half, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    return picture.scaled(size, size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
+def with_edge(size: int) -> QImage:
+    edge = size * 0.022
+    inner = render(round(size - 2 * edge))
+    shape = QImage(inner)
+    painter = QPainter(shape)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(shape.rect(), QColor("#EFE4D2"))
+    painter.end()
     image = QImage(size, size, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    QSvgRenderer(str(ROOT / "assets" / "icon.svg")).render(painter)
+    for step in range(48):
+        turn = math.tau * step / 48
+        painter.drawImage(QPointF(edge * (1 + math.cos(turn)), edge * (1 + math.sin(turn))), shape)
+    painter.drawImage(QPointF(edge, edge), inner)
+    painter.end()
+    return image
+
+
+def banner(width: int, height: int) -> str:
+    """The name of the program beside its icon, on the light colour of the icon."""
+    side = 300
+    top, left = (height - side) // 2, 80
+    text, middle = left + side + 40, height // 2
+    picture = base64.b64encode(png(render(2 * side))).decode()
+    chips, x = [], text + 4
+    for label, size, fill, ink in (
+        ("Français", 118, "#1F1D1B", "#FAF5EC"), ("English", 104, "#8C6D46", "#FFFFFF"),
+        ("العربية", 104, "#EBDCC3", "#1F1D1B"), ("Windows · SQLite", 214, "#FFFFFF", "#6E665C"),
+    ):
+        chips.append(f'<rect x="{x}" y="{middle + 96}" width="{size}" height="40" rx="20" fill="{fill}"/>'
+                     f'<text x="{x + size / 2}" y="{middle + 123}" text-anchor="middle" fill="{ink}">{label}</text>')
+        x += size + 14
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+  <rect width="{width}" height="{height}" fill="#F5EFE4"/>
+  <rect width="{width}" height="6" fill="#1F1D1B"/>
+  <image x="{left}" y="{top}" width="{side}" height="{side}" xlink:href="data:image/png;base64,{picture}"/>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="{text}" y="{middle - 32}" font-size="92" font-weight="700" fill="#1F1D1B">Oudex Flow</text>
+    <text x="{text + 4}" y="{middle + 22}" font-size="34" fill="#8C6D46">From the technical file to the site</text>
+    <text x="{text + 4}" y="{middle + 68}" font-size="26" fill="#6E665C">Submittals · Decisions · Orders · Containers · Deliveries</text>
+    <g font-size="22" font-weight="600">{"".join(chips)}</g>
+  </g>
+</svg>
+'''
+
+
+def draw(svg: str, width: int, height: int) -> QImage:
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    QSvgRenderer(QByteArray(svg.replace("Segoe UI, Helvetica, Arial, sans-serif", "Segoe UI").encode("utf-8"))).render(painter)
     painter.end()
     return image
 
@@ -38,7 +97,7 @@ def chevron() -> QImage:
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(QColor("#c7d5ea"), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.setPen(QPen(QColor("#E0D6C8"), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     painter.drawPolyline([QPoint(8, 16), QPoint(24, 32), QPoint(40, 16)])
     painter.end()
     return image
@@ -67,6 +126,9 @@ def main() -> int:
     logo.setDotsPerMeterX(round(160 / 0.0095))   # Excel prints it at its own size: 9.5 mm
     logo.setDotsPerMeterY(round(160 / 0.0095))
     (ROOT / "assets" / "logo.png").write_bytes(png(logo))
+    (ROOT / "assets" / "mark.png").write_bytes(png(with_edge(256)))
+    (ROOT / "docs" / "banner.svg").write_text(banner(1280, 360), encoding="utf-8", newline="\n")
+    (ROOT / "docs" / "social-preview.png").write_bytes(png(draw(banner(1280, 640), 1280, 640)))
     return 0
 
 
