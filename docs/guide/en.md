@@ -85,6 +85,10 @@ The name of the project in use is beside the title Oudex Flow, at the top of the
 
 In [[tab_in_progress]], [[waiting_days]] turns orange, then red when an answer takes too long. The limit is 30 days. To use that of your contract, open the menu [[settings]], [[answer_days]]. Each project has its own.
 
+## Interface colours
+
+Open the menu [[settings]], [[palette]], and choose. The change is immediate, and what you are typing stays. [[palette_morning]] is the light one. The Excel and Word files keep their own colours.
+
 ## Display size
 
 On a small screen, open the menu [[settings]], [[display_size]], and choose a percentage. [[display_automatic]] does it by itself.

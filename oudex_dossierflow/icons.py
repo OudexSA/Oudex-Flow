@@ -4,9 +4,12 @@ from __future__ import annotations
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 
+from .palettes import current
+
 FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")   # Windows 11, Windows 10
 GLYPHS = {
     "display": "\uE7F4",
+    "palette": "\ue790",
     "save": "\ue74e",
     "excel": "\ue80a",
     "word": "\ue8a5",
@@ -29,9 +32,10 @@ GLYPHS = {
 }
 
 
-def icon(name: str, color: str = "#EFE8DD", disabled: str = "#787168") -> QIcon:
-    """An empty icon where neither font exists: the button keeps its text."""
+def icon(name: str, color: str = "", disabled: str = "") -> QIcon:
+    """In the colours of the interface, unless others are given. An empty icon where neither font exists: the button keeps its text."""
     family = next((font for font in FONTS if font in QFontDatabase.families()), None)
+    color, disabled = color or current().menu, disabled or current().icon_off
     result = QIcon()
     if family is None:
         return result

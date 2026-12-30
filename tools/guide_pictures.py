@@ -24,7 +24,7 @@ from make_demo_database import fill  # noqa: E402
 from PySide6.QtCore import QEventLoop, QPoint, QRect, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
-from oudex_dossierflow import drive_update, ui  # noqa: E402
+from oudex_dossierflow import drive_update, palettes, ui  # noqa: E402
 from oudex_dossierflow.constants import APP_VERSION, TAB_ORDER  # noqa: E402
 
 WINDOW = (1366, 760)
@@ -40,6 +40,7 @@ class Camera:
             setattr(ui.MainWindow, name, lambda _self: None)
         self.app = QApplication([])
         self.app.setStyle("Fusion")
+        palettes.MANAGER.name = palettes.DEFAULT   # not the choice of whoever makes the guide
         self.window = ui.MainWindow()
         fill(self.window.repo, language)
         self.window.translator.set_language(language)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 — 2026-12-30
+
+- The colours of the interface can be chosen in the menu *Settings*, *Interface colours*: *Panda night* (the colours of 1.2, still the default), *Watermelon rind*, *Morning* (light) and *Classic* (the blue of the first versions). The change is immediate and is kept. The Excel and Word files do not change.
+
 ## 1.2.0 — 2026-12-27
 
 - New icon: a panda, without a square behind it.

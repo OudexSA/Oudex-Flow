@@ -41,6 +41,10 @@
 | --- | --- |
 | ![Containers](docs/screenshots/containers.png) | ![Arabic interface](docs/screenshots/arabic-interface.png) |
 
+Four sets of colours, in the menu *Settings*:
+
+![Panda night, Watermelon rind, Morning and Classic](docs/screenshots/colours.png)
+
 All the data in the pictures are invented. The guide describes every window: [English](docs/Oudex_Flow_User_Guide_EN.pdf), [French](docs/Oudex_Flow_User_Guide_FR.pdf), [Arabic](docs/Oudex_Flow_User_Guide_AR.pdf).
 
 ## Install

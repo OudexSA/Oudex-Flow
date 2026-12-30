@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QDate, QLibraryInfo, QObject, QSettings, QSize, QStringListModel, Qt, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtCore import QDate, QLibraryInfo, QObject, QRectF, QSettings, QSize, QStringListModel, Qt, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -63,7 +63,7 @@ from .constants import (
     TRACKING_URLS,
 )
 from .database import DashboardRow, DossierFlowRepository
-from . import backups, display, drive_update, projects, telemetry
+from . import backups, display, drive_update, palettes, projects, telemetry
 from .diagnostics import LOG_FILENAME, install_exception_hooks, logger, setup_logging
 from .exporters import export_to_excel, export_to_word
 from .i18n import Translator
@@ -129,7 +129,28 @@ STAT_TAB_TARGETS = {
 
 
 def app_stylesheet() -> str:
-    return APP_STYLESHEET.replace("@ASSETS@", resource_path("assets").replace("\\", "/"))
+    return palettes.filled(APP_STYLESHEET.replace("@ASSETS@", resource_path("assets").replace("\\", "/")))
+
+
+def palette_picture(colours: palettes.Palette) -> QIcon:
+    """A set of colours at a glance: the window, a card with its title, and the main button."""
+    result = QIcon()
+    for scale in (1, 2):
+        picture = QPixmap(16 * scale, 16 * scale)
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(scale, scale)
+        painter.setPen(QColor(colours.soft))
+        painter.setBrush(QColor(colours.window))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, 15, 15), 3, 3)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for colour, x, y, width, height in ((colours.button, 3, 3, 10, 5), (colours.link, 4.5, 5, 6, 1.4), (colours.accent, 3, 10, 7, 3)):
+            painter.setBrush(QColor(colour))
+            painter.drawRoundedRect(QRectF(x, y, width, height), 0.7, 0.7)
+        painter.end()
+        result.addPixmap(picture)
+    return result
 
 
 def _normalize_search_text(value: object) -> str:
@@ -366,10 +387,11 @@ class StatCard(QFrame):
         self.setFixedHeight(60)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setProperty("active", False)
-        self.setStyleSheet(
-            "QFrame#StatsCard { background: #33302D; border: 1px solid rgba(255,255,255,0.10); "
+        palettes.paint(
+            self,
+            "QFrame#StatsCard { background: @card@; border: 1px solid @veil:0.10@; "
             f"border-bottom: 3px solid {color}; border-radius: 12px; }}"
-            f"QFrame#StatsCard:hover, QFrame#StatsCard[active=\"true\"] {{ background: #46413B; border-color: {color}; }}"
+            f"QFrame#StatsCard:hover, QFrame#StatsCard[active=\"true\"] {{ background: @card_on@; border-color: {color}; }}",
         )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 6, 12, 6)
@@ -379,8 +401,8 @@ class StatCard(QFrame):
         self.title_label = QLabel()
         self.value_label = QLabel("0")
         self.title_label.setObjectName("MutedLabel")
-        self.title_label.setStyleSheet("font-size: 8.1pt; font-weight: 600; color: #BFB6AA;")
-        self.value_label.setStyleSheet("font-size: 14.5pt; font-weight: 800; color: #FAF7F2;")
+        palettes.paint(self.title_label, "font-size: 8.1pt; font-weight: 600; color: @muted@;")
+        palettes.paint(self.value_label, "font-size: 14.5pt; font-weight: 800; color: @text@;")
         text_block.addWidget(self.title_label)
         text_block.addWidget(self.value_label)
         layout.addLayout(text_block, 1)
@@ -432,7 +454,7 @@ class DataTable(QTableWidget):
         if self._translator is None or any(not self.isRowHidden(row) for row in range(self.rowCount())):
             return
         painter = QPainter(self.viewport())
-        painter.setPen(QColor("#B0A79B"))
+        painter.setPen(QColor(palettes.current().soft))
         text = self._translator.t("no_results" if self.rowCount() else "no_items")
         painter.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter, text)
 
@@ -444,6 +466,11 @@ class DataTable(QTableWidget):
             self._sort = (column, Qt.SortOrder.DescendingOrder)
         else:
             self._sort = None
+        if self._translator is not None:
+            self.populate(self._translator, self._rows, self._icon_map)
+
+    def paint_again(self) -> None:
+        """After another choice of colours."""
         if self._translator is not None:
             self.populate(self._translator, self._rows, self._icon_map)
 
@@ -491,6 +518,7 @@ class DataTable(QTableWidget):
                 model.select(self.model().index(row_index, 0), flags)
 
     def _fill(self, translator: Translator, rows: list[DashboardRow], icon_map: dict[str, QIcon]) -> None:
+        colours = palettes.current()
         self.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
             display_values = [
@@ -503,9 +531,9 @@ class DataTable(QTableWidget):
                 item = SortableItem(text)
                 item.setToolTip(text)
                 if row.context.get("late") and self.column_keys[column_index] in {"eta", "days_late"}:
-                    item.setForeground(QColor("#f87171"))
+                    item.setForeground(QColor(colours.danger))
                 if row.context.get("answer") and self.column_keys[column_index] == "waiting_days":
-                    item.setForeground(QColor("#f87171" if row.context["answer"] == "late" else "#fbbf24"))
+                    item.setForeground(QColor(colours.danger if row.context["answer"] == "late" else colours.warning))
                 if column_index == 0:
                     item.setIcon(icon_map.get(row.state_key, QIcon()))
                     item.setData(Qt.ItemDataRole.UserRole, row)
@@ -821,7 +849,7 @@ class StatusDialog(QDialog):
         self.resize(560, 620)
         root = QVBoxLayout(self)
         self.current_rev_label = QLabel()
-        self.current_rev_label.setStyleSheet("font-size: 14pt; font-weight: 700; color: #EBDCC3;")
+        palettes.paint(self.current_rev_label, "font-size: 14pt; font-weight: 700; color: @link@;")
         root.addWidget(self.current_rev_label)
 
         self.form = QFormLayout()
@@ -870,7 +898,7 @@ class StatusDialog(QDialog):
         self.not_yet_check.toggled.connect(lambda checked: self.order_date.setEnabled(not checked))
 
         history_title = QLabel()
-        history_title.setStyleSheet("font-weight: 700; color: #EFE8DD;")
+        palettes.paint(history_title, "font-weight: 700; color: @menu@;")
         root.addWidget(history_title)
         self.history_title = history_title
 
@@ -1043,7 +1071,7 @@ class LogisticsDialog(QDialog):
 
         self.title_label = QLabel()
         self.subtitle_label = QLabel()
-        self.title_label.setStyleSheet("font-size: 16pt; font-weight: 800; color: #EBDCC3;")
+        palettes.paint(self.title_label, "font-size: 16pt; font-weight: 800; color: @link@;")
         self.subtitle_label.setWordWrap(True)
         root.addWidget(self.title_label)
         root.addWidget(self.subtitle_label)
@@ -1422,7 +1450,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.overall_status_value.setWordWrap(True)
 
         for header in (self.local_title, self.remote_title, self.status_title, self.action_title):
-            header.setStyleSheet("font-weight:700; color:#BFB6AA;")
+            palettes.paint(header, "font-weight:700; color:@muted@;")
 
         program_box = QVBoxLayout()
         program_box.setContentsMargins(0, 0, 0, 0)
@@ -1483,8 +1511,8 @@ class DriveDatabaseUpdateDialog(QDialog):
         status_grid.setHorizontalSpacing(14)
         status_grid.setVerticalSpacing(8)
         self.overall_status_title = QLabel()
-        self.overall_status_title.setStyleSheet("font-weight:700; color:#BFB6AA;")
-        self.notes_title.setStyleSheet("font-weight:700; color:#BFB6AA;")
+        palettes.paint(self.overall_status_title, "font-weight:700; color:@muted@;")
+        palettes.paint(self.notes_title, "font-weight:700; color:@muted@;")
         status_grid.addWidget(self.overall_status_title, 0, 0)
         status_grid.addWidget(self.overall_status_value, 0, 1)
         status_grid.addWidget(self.notes_title, 1, 0)
@@ -1846,6 +1874,7 @@ class MainWindow(QMainWindow):
         self._asking_project = False
         self.repo = self._open_project_database()
         self.status_icons = {key: make_status_icon(color) for key, color in STATUS_ICONS.items()}
+        self._icons: dict[QObject, tuple[str, bool]] = {}
         self.tables: dict[str, DataTable] = {}
         self.stat_cards: dict[str, StatCard] = {}
         self.ref_lookup: dict[str, int] = {}
@@ -1869,11 +1898,17 @@ class MainWindow(QMainWindow):
         button.setFixedHeight(34)
         button.setSizePolicy(QSizePolicy.Policy.Expanding if expand else QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         if icon_name:
-            button.setIcon(icon(icon_name, "#1C1A18") if accent else icon(icon_name))
+            self._set_icon(button, icon_name, accent)
             button.setIconSize(QSize(16, 16))
         style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if icon_name else Qt.ToolButtonStyle.ToolButtonTextOnly
         button.setToolButtonStyle(style)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _set_icon(self, target: QAction | QToolButton | QMenu, name: str, accent: bool = False) -> None:
+        """An icon of the interface. It is drawn again when the colours change."""
+        self._icons[target] = (name, accent)
+        colours = palettes.current()
+        target.setIcon(icon(name, colours.on_accent if accent else colours.menu, colours.icon_off))
 
     def _build_language_menu(self) -> None:
         self.language_menu = QMenu(self)
@@ -1959,7 +1994,7 @@ class MainWindow(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.late_label = QLabel()
-        self.late_label.setStyleSheet("color:#f87171; font-weight:700;")
+        palettes.paint(self.late_label, "color:@danger@; font-weight:700;")
         self.status_bar.addPermanentWidget(self.late_label)
         self.version_label = QLabel(f"v{APP_VERSION}")
         self.version_label.setObjectName("MutedLabel")
@@ -1988,11 +2023,12 @@ class MainWindow(QMainWindow):
         self.project_button.setObjectName("ProjectName")
         self.project_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.project_button.setStyleSheet(
+        palettes.paint(
+            self.project_button,
             "QToolButton#ProjectName { background: transparent; border: none; border-radius: 6px; padding: 0 8px;"
-            " font-size: 12pt; font-weight: 600; color: #EBDCC3; }"
-            "QToolButton#ProjectName:hover, QToolButton#ProjectName:pressed { background: #423E39; }"
-            "QToolButton#ProjectName::menu-indicator { image: none; width: 0; }"
+            " font-size: 12pt; font-weight: 600; color: @link@; }"
+            "QToolButton#ProjectName:hover, QToolButton#ProjectName:pressed { background: @button@; }"
+            "QToolButton#ProjectName::menu-indicator { image: none; width: 0; }",
         )
         self.project_menu = QMenu(self)
         self.project_button.setMenu(self.project_menu)
@@ -2014,12 +2050,12 @@ class MainWindow(QMainWindow):
         contact = drive_update.contact_details()
         self.developer_title = ExternalLinkLabel(url=contact["page"])
         self.developer_title.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.developer_title.setStyleSheet("font-size:8.4pt; font-weight:600; color:#DDD4C8;")
+        palettes.paint(self.developer_title, "font-size:8.4pt; font-weight:600; color:@tab_text@;")
         self.developer_mail = ExternalLinkLabel(contact["email"], f"mailto:{contact['email']}")
         self.developer_mail.setVisible(bool(contact["email"]))
         self._contact_page = contact["page"]
         self.developer_mail.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.developer_mail.setStyleSheet("font-size:8pt; color:#A79E92;")
+        palettes.paint(self.developer_mail, "font-size:8pt; color:@soft@;")
         self.developer_mail.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         developer_layout.addWidget(self.developer_title)
         developer_layout.addWidget(self.developer_mail)
@@ -2300,7 +2336,9 @@ class MainWindow(QMainWindow):
             self.system_menu.addAction(action)
         self.system_menu.addSeparator()
         self._create_display_menu()
-        self.answer_days_action = self.system_menu.addAction(icon("order"), "", self.choose_answer_days)
+        self._create_palette_menu()
+        self.answer_days_action = self.system_menu.addAction("", self.choose_answer_days)
+        self._set_icon(self.answer_days_action, "order")
         self.system_menu.addSeparator()
         self.system_menu.addAction(self.exit_action)
         for action, name in (
@@ -2311,16 +2349,19 @@ class MainWindow(QMainWindow):
             (self.open_folder_action, "folder"),
             (self.exit_action, "exit"),
         ):
-            action.setIcon(icon(name))
+            self._set_icon(action, name)
 
         self.help_menu = menubar.addMenu("")
-        self.guide_action = self.help_menu.addAction(icon("guide"), "", self.open_user_guide)
+        self.guide_action = self.help_menu.addAction("", self.open_user_guide)
+        self._set_icon(self.guide_action, "guide")
         self.guide_action.setShortcut(QKeySequence("F1"))
-        self.log_action = self.help_menu.addAction(icon("info"), "", self.open_log)
+        self.log_action = self.help_menu.addAction("", self.open_log)
+        self._set_icon(self.log_action, "info")
         self.about_action = self.help_menu.addAction(self.app_icon, "", self.show_about)
 
     def _create_display_menu(self) -> None:
-        self.display_menu = self.system_menu.addMenu(icon("display"), "")
+        self.display_menu = self.system_menu.addMenu("")
+        self._set_icon(self.display_menu, "display")
         self.display_actions: dict[int, QAction] = {}
         group = QActionGroup(self)
         current = display.chosen_size(self.settings)
@@ -2331,6 +2372,30 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _checked=False, chosen=size: self.set_display_size(chosen))
             group.addAction(action)
             self.display_actions[size] = action
+
+    def _create_palette_menu(self) -> None:
+        self.palette_menu = self.system_menu.addMenu("")
+        self._set_icon(self.palette_menu, "palette")
+        self.palette_actions: dict[str, QAction] = {}
+        group = QActionGroup(self)
+        for name, colours in palettes.PALETTES.items():
+            action = self.palette_menu.addAction(palette_picture(colours), "")
+            action.setCheckable(True)
+            action.setChecked(name == palettes.MANAGER.name)
+            action.triggered.connect(lambda _checked=False, chosen=name: self.choose_palette(chosen))
+            group.addAction(action)
+            self.palette_actions[name] = action
+
+    def choose_palette(self, name: str) -> None:
+        """At once, and for the next times. What is being typed stays."""
+        palettes.MANAGER.choose(name)
+        self.palette_actions[name].setChecked(True)
+        self.setStyleSheet(app_stylesheet())
+        for target, (icon_name, accent) in list(self._icons.items()):
+            self._set_icon(target, icon_name, accent)
+        self._refresh_projects()
+        for table in self.tables.values():
+            table.paint_again()
 
     def _open_project_database(self) -> DossierFlowRepository:
         """The database of the last project; the main one when it cannot be opened."""
@@ -2579,6 +2644,9 @@ class MainWindow(QMainWindow):
         self.open_folder_action.setText(self.t("open_data_folder"))
         self.exit_action.setText(self.t("exit"))
         self.display_menu.setTitle(self.t("display_size"))
+        self.palette_menu.setTitle(self.t("palette"))
+        for name, action in self.palette_actions.items():
+            action.setText(self.t(f"palette_{name}"))
         self.answer_days_action.setText(self.t("answer_days"))
         self.display_actions[display.AUTOMATIC].setText(self.t("display_automatic"))
         self.help_menu.setTitle(self.t("help_menu"))

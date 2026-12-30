@@ -85,6 +85,10 @@ Le nom du projet en cours est à côté du titre Oudex Flow, en haut de la fenê
 
 Dans [[tab_in_progress]], [[waiting_days]] passe à l’orange, puis au rouge quand une réponse tarde trop. La limite est de 30 jours. Pour utiliser celle de votre contrat, ouvrez le menu [[settings]], [[answer_days]]. Chaque projet a la sienne.
 
+## Couleurs de l'interface
+
+Ouvrez le menu [[settings]], [[palette]], et choisissez. Le changement est immédiat, et votre saisie en cours reste. [[palette_morning]] est le jeu clair. Les fichiers Excel et Word gardent leurs couleurs.
+
 ## Taille d'affichage
 
 Sur un petit écran, ouvrez le menu [[settings]], [[display_size]], et choisissez un pourcentage. [[display_automatic]] le fait tout seul.
