@@ -246,6 +246,7 @@ class DossierFlowRepository:
         self._ensure_fiches_resubmission_schema()
         self._repair_legacy_fiches_unique_old_references()
         self._cleanup_bridge_update_notice()
+        self._ensure_fiche_uids()
         self._ensure_indexes()
         self._migrate_legacy_shipments()
         self.conn.commit()
@@ -295,6 +296,20 @@ class DossierFlowRepository:
             self.cur.execute("ALTER TABLE fiches ADD COLUMN ref_bordereau_retour TEXT")
         if "date_levee" not in columns:   # when the reservations of an approval B were lifted
             self.cur.execute("ALTER TABLE fiches ADD COLUMN date_levee TEXT")
+
+    def _ensure_fiche_uids(self) -> None:
+        """A name for each submission that no correction changes: its documents hold to it (see attachments.py).
+
+        Submissions from before have the same one on every computer. A new one is drawn at random: after an older
+        backup is restored, an id can be given a second time. The trigger also serves older programs.
+        """
+        if "uid" not in self.table_columns("fiches"):
+            self.cur.execute("ALTER TABLE fiches ADD COLUMN uid TEXT")
+        self.cur.execute("UPDATE fiches SET uid = 'f' || id WHERE uid IS NULL")
+        self.cur.execute(
+            "CREATE TRIGGER IF NOT EXISTS fiches_uid AFTER INSERT ON fiches WHEN NEW.uid IS NULL"
+            " BEGIN UPDATE fiches SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END"
+        )
 
     def answer_days(self) -> int:
         """Days without an answer before a warning; 0 means no warning."""

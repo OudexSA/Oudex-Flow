@@ -190,8 +190,9 @@ Events currently sent:
 
 UI behavior:
 
-- A button of the toolbar turns it on or off. Without `update_manifest_url` there is no address, and nothing is sent.
-- The language button text is fixed as `لغة / Langue / Language` so first-run users can identify it even when the default UI language is unfamiliar.
+- An entry of the menu Settings turns it on or off. Without `update_manifest_url` there is no address, and nothing is sent.
+- The language button is a globe with the two letters of the present language; its menu names each language in that language.
+- `MainWindow._refresh_documents()` names in the toolbar the kinds of documents of the selected file.
 
 Clean sheet-oriented telemetry columns are included in each outgoing payload:
 
@@ -237,6 +238,7 @@ Do not reintroduce old names such as `Backup_yyyyMMdd.db` or `Oudex_DossierFlow_
 ## 13. Data Safety
 
 - `projects.py`: one database per project. The main one stays beside `oudex_flow.log`; the others are in `Projects/<folder>`, each with its `Backups` and its `update_state.json`. The manifest may publish theirs in `oudex_dossierflow.projects.<NAME>.data_db_only`; without that, a project receives nothing, and never the database of the main one. `oudex_flow.main_project` names the main one. `oudex_flow.main_password` and `projects.<NAME>.password` are the access words: `ProjectDialog` asks them once, `projects.json` remembers the opened projects and the hash of the words, and `check_updates` offers nothing for a project that is not open. This separates projects, it protects nothing: whoever has the manifest or the link of a file can read it. Device tracking always uses the folder of the main project.
+- `attachments.py`: the documents of the files, in `Oudex_Flow_Attachments.db` beside each project database; `AttachmentStore` opens it for each operation. A document holds to `fiches.uid`, which is random for a new submission (trigger `fiches_uid`) and `f<id>` for those from before 1.5. `sent_note` and `return_note` are shown with every file of the same `ref_bordereau` or `ref_bordereau_retour`, ignoring punctuation. Deleting a file leaves its documents, for a later restore; `publish()` leaves them out. Published in `oudex_flow.attachments`, or `oudex_flow.projects.<NAME>.attachments`: `version`, `drive_file_id`, `filename`, `sha256`, `size`. `merge()` never removes what was added on the computer. The backups do not hold the documents.
 - `palettes.py`: the four sets of colours of the interface. In a style sheet, `@muted@` is a colour of the set and `@veil:0.10@` the same seen through; `palettes.paint(widget, style)` gives a widget a style that follows the choice. The first set is the default. Exports do not follow it.
 - `display.py`: the size of the interface in percent, automatic on small screens. It is given to Qt before `QApplication` exists, so a change starts the program again.
 - `backups.py`: a daily backup at startup (30 kept) and a safety backup before each deletion, restore or reset (50 kept for each reason), in `Backups` beside the database. When the safety backup fails, the action does not take place.

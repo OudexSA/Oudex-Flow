@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 — 2026-12-30
+
+- Attachments: the technical sheet, the dispatch notes, the answer and any other document can be attached to each file, from the new button *Attachments*, and opened from there. A dispatch note is attached once and shown with every file that has its number. When a file is selected, the toolbar names the kinds of documents it has; a click opens the document.
+- The attachments have a database of their own beside the one of the project. *Settings* exports it and imports it.
+- An organisation can publish the attachments of each project apart from its database. The update window adds them to those of the computer, and never removes what was added there.
+- A shorter toolbar: one button for the Excel and Word exports, the language in two letters, and device tracking in the menu *Settings*.
+
 ## 1.4.0 — 2026-12-30
 
 - A click on a remark, a reason or reservations opens a window with the whole text, and a button to change it.

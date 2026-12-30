@@ -53,15 +53,15 @@ Oudex Flow follows each article of a project: its technical file, the decision o
 
 1. Run the installer and follow the steps. Windows may ask for the permission of an administrator.
 2. Start **Oudex Flow** from the Start menu.
-3. Click [[language_switch]] and choose Arabic, French or English. The program remembers the choice.
+3. Click the button with the globe (`AR`, `FR` or `EN`) and choose Arabic, French or English. The program remembers the choice.
 
 A new version is installed over the old one: the data stay in place.
 
 ## The main window
 
 ![main] The main window
-(1) Save, exports, updates and the data folder
-(2) This guide, device tracking and the language
+(1) Save, exports, updates, the data folder, this guide and the language
+(2) The documents of the selected file. Click a type to open it
 (3) The figures of the project. Click a card to open its list
 (4) Submit a file, or add an article to the catalog
 (5) What you can do with the selected row
@@ -178,6 +178,24 @@ A new file is created for the new revision. The rejected one stays in [[tab_subm
 
 The file goes to [[tab_ordered]]. To cancel an order recorded by mistake, tick [[not_yet]] again.
 
+## Attach the documents
+
+![attachments] The documents of a file
+(1) Type of the document to add
+(2) Choose the files. You can also drop them in the window
+(3) The documents of the file, and those of the other revisions of the article
+(4) Open, copy, correct the type or delete
+
+1. Select the file and click [[attachments]].
+2. Choose the type: [[attachment_kind_sheet]], [[attachment_kind_sent_note]], [[attachment_kind_answer]], [[attachment_kind_return_note]] or [[attachment_kind_other]].
+3. Click [[attachment_add]].
+
+When a file is selected, the toolbar names the types of documents it has. A click on a type opens the document, or this window when there are several.
+
+> tip: Attach a dispatch note only once: it is shown with every file that has the same number.
+
+> note: Documents open read-only. To replace one, add the new one and delete the old one. Programs (`.exe`) are refused, and a document cannot be larger than 200 MB.
+
 ## Correct or delete
 
 [[edit]] opens everything that was typed about the article and its file: codes, designations, remarks, revision, dates, dispatch references, decision, reason, reservations and order. In [[tab_all_articles]], it is the last submission. A change of the article code applies to the catalog and to all its files.
@@ -230,7 +248,7 @@ Double-click a container in its list to copy its number and open the tracking pa
 
 ## Excel and Word reports
 
-Click [[export_excel]] or [[export_word]] and choose where to save. The report has one part for each status, in the language of the interface, and contains all the data: the search does not limit it.
+Click [[export_docs]], choose [[export_excel]] or [[export_word]], and choose where to save. The report has one part for each status, in the language of the interface, and contains all the data: the search does not limit it.
 
 > note: If the report is open in Excel or Word, close it before you write it again under the same name.
 
@@ -238,7 +256,7 @@ Click [[export_excel]] or [[export_word]] and choose where to save. The report h
 
 ## Where the data are
 
-All the data are in one file on this computer, in `%APPDATA%\OudexDossierFlow`. [[open_data_short]] opens this folder. Each entry is saved at once: [[save]] is only an extra precaution.
+All the data are on this computer, in `%APPDATA%\OudexDossierFlow`: one database for the project, and another one, `Oudex_Flow_Attachments.db`, for its attachments. [[open_data_short]] opens this folder. Each entry is saved at once: [[save]] is only an extra precaution.
 
 ## Backups
 
@@ -251,6 +269,8 @@ All the data are in one file on this computer, in `%APPDATA%\OudexDossierFlow`. 
 The automatic ones are in the folder `Backups`, inside the data folder.
 
 > important: These backups are on the same disk as the data. From time to time, keep a copy on another disk.
+
+> caution: These backups do not hold the attachments. To keep a copy of them, open the menu [[settings]] and click [[attachments_export]]. [[attachments_import]] puts them back, without removing those already there.
 
 ### Restore a backup
 
@@ -267,6 +287,7 @@ The present data are saved first. A file that is not an Oudex Flow database is r
 (1) Look for updates now
 (2) Install the new program
 (3) Replace the database by the published one
+(4) Add the published attachments
 
 The program looks for updates when it starts, and shows this window when it finds one.
 
@@ -275,9 +296,11 @@ The program looks for updates when it starts, and shows this window when it find
 
 > caution: [[drive_apply_database_update]] replaces **all** your data by the database that your organisation published. What you entered since is then only in the backup made just before.
 
+[[drive_apply_files_update]] adds the published attachments, which are a file of their own. Those you added on this computer stay.
+
 ## Device tracking
 
-In the version prepared for an organisation, the program can send the name of the computer, the Windows user name, the versions of the system, of the program and of the database, and when it is opened, closed or updated. It never sends your articles or files. The button of the toolbar turns this on or off. The public version sends nothing.
+In the version prepared for an organisation, the program can send the name of the computer, the Windows user name, the versions of the system, of the program and of the database, and when it is opened, closed or updated. It never sends your articles or files. An entry of the menu [[settings]] turns this on or off. The public version sends nothing.
 
 # {#trouble} Shortcuts and problems
 

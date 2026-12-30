@@ -21,6 +21,7 @@ GLYPHS = {
     "process": "\ue9d5",
     "order": "\ue7bf",
     "logistics": "\ue7c0",
+    "attachments": "\ue723",
     "edit": "\ue70f",
     "delete": "\ue74d",
     "create": "\ue710",

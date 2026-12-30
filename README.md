@@ -31,6 +31,7 @@
 **not submitted → in progress → approved or rejected → ordered → in transit → delivered**
 
 - **Technical files**: submission, revision, dispatch references, days without an answer, decision A, B or C. A rejected file is submitted again as a new revision, and the old one stays in the history.
+- **Attachments**: technical sheets, dispatch notes and answers with each file, in a database of their own. A dispatch note is attached once for all its files.
 - **Orders**: what is approved and still not ordered.
 - **Containers**: several for each file, one shared by several files, departure, ETA, port and site dates, delays in red, and the tracking page of ten carriers.
 - **Import** of the list of articles from Excel, and **reports** in Excel and Word, in the language of the interface.
@@ -40,6 +41,8 @@
 | The containers of a file | Arabic interface |
 | --- | --- |
 | ![Containers](docs/screenshots/containers.png) | ![Arabic interface](docs/screenshots/arabic-interface.png) |
+
+![The documents of a file](docs/screenshots/attachments.png)
 
 Four sets of colours, in the menu *Settings*:
 

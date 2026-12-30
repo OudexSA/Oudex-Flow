@@ -64,7 +64,7 @@ from .constants import (
     TRACKING_URLS,
 )
 from .database import DashboardRow, DossierFlowRepository
-from . import backups, display, drive_update, palettes, projects, telemetry
+from . import attachments, backups, display, drive_update, palettes, projects, telemetry
 from .diagnostics import LOG_FILENAME, install_exception_hooks, logger, setup_logging
 from .exporters import export_to_excel, export_to_word
 from .i18n import Translator
@@ -110,11 +110,14 @@ TAB_ICON_KEYS = {
     "delivered": "exp",
 }
 
+LANGUAGES = {"ar": "العربية", "fr": "Français", "en": "English"}
+
 ROW_ACTION_KEYS = {
     "create": "create",
     "process": "process",
     "order": "order_action",
     "logistics": "logistics",
+    "attachments": "attachments",
     "edit": "edit",
     "delete": "delete",
 }
@@ -1472,6 +1475,183 @@ class LogisticsDialog(QDialog):
         self.clear_form()
 
 
+def open_document(store: attachments.AttachmentStore, item: attachments.Attachment) -> None:
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(store.copy_to_open(item)))):
+        raise ValueError("attachment_no_program")
+
+
+class AttachmentsDialog(QDialog):
+    """The documents of a file, and those of the other submissions of its article."""
+
+    def __init__(self, repo: DossierFlowRepository, translator: Translator, fiche_id: int, subject: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.repo, self.translator, self.fiche_id = repo, translator, fiche_id
+        self.store = attachments.AttachmentStore(repo.db_path)
+        self.items: list[attachments.Attachment] = []
+        t = translator.t
+        self.setWindowTitle(t("attachments"))
+        self.setAcceptDrops(True)
+        self.resize(820, 480)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        heading = QLabel(t("attachments_of", name=subject))
+        heading.setTextFormat(Qt.TextFormat.PlainText)
+        heading.setWordWrap(True)
+        palettes.paint(heading, "font-size: 11.5pt; font-weight: 700; color: @link@;")
+        layout.addWidget(heading)
+
+        add_row = QHBoxLayout()
+        self.kind_combo = QComboBox()
+        for kind in attachments.KINDS:
+            self.kind_combo.addItem(self._kind_text(kind), kind)
+        self.add_button = QPushButton(t("attachment_add"))
+        self.add_button.setProperty("accent", True)
+        add_row.addWidget(QLabel(t("attachment_kind")))
+        add_row.addWidget(self.kind_combo, 1)
+        add_row.addWidget(self.add_button)
+        layout.addLayout(add_row)
+        self.hint_label = QLabel()
+        self.hint_label.setObjectName("MutedLabel")
+        self.hint_label.setWordWrap(True)
+        layout.addWidget(self.hint_label)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            [t("attachment_kind"), t("revision"), t("attachment_file"), t("attachment_size"), t("attachment_added_at")]
+        )
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table, 1)
+
+        buttons = QHBoxLayout()
+        self.open_button = QPushButton(t("attachment_open"))
+        self.save_button = QPushButton(t("attachment_save"))
+        self.kind_button = QPushButton(t("attachment_change_kind"))
+        kinds = QMenu(self.kind_button)
+        for kind in attachments.KINDS:
+            kinds.addAction(self._kind_text(kind)).triggered.connect(lambda _checked=False, chosen=kind: self.change_kind(chosen))
+        self.kind_button.setMenu(kinds)
+        self.delete_button = QPushButton(t("delete"))
+        self.close_button = QPushButton(t("drive_close"))
+        for button in (self.open_button, self.save_button, self.kind_button, self.delete_button):
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        buttons.addWidget(self.close_button)
+        layout.addLayout(buttons)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)   # Enter opens the selected document
+
+        self.kind_combo.currentIndexChanged.connect(self._refresh_hint)
+        self.add_button.clicked.connect(self.choose_files)
+        self.open_button.clicked.connect(self.open_selected)
+        self.save_button.clicked.connect(self.save_selected)
+        self.delete_button.clicked.connect(self.delete_selected)
+        self.close_button.clicked.connect(self.accept)
+        self.table.itemSelectionChanged.connect(self._refresh_buttons)
+        self.table.itemActivated.connect(lambda _item: self.open_selected())
+        self._refresh_hint()
+        self.refresh()
+
+    def _kind_text(self, kind: str) -> str:
+        return self.translator.t(f"attachment_kind_{kind}")
+
+    def _refresh_hint(self) -> None:
+        t, column = self.translator.t, attachments.NUMBER_COLUMNS.get(self.kind_combo.currentData())
+        text = t("attachment_drop_hint")
+        if column:
+            number = str(self.repo.get_fiche(self.fiche_id)[column] or "").strip()
+            key = attachments.number_key(number)
+            count = sum(attachments.number_key(row[0]) == key for row in self.repo.conn.execute(f"SELECT {column} FROM fiches"))
+            text = t("attachment_shared_hint", number=number, count=count) if key else t("attachment_no_number")
+        self.hint_label.setText(text)
+
+    def refresh(self) -> None:
+        self.items = self.store.for_fiche(self.repo, self.fiche_id)
+        self.table.setRowCount(len(self.items))
+        for index, item in enumerate(self.items):
+            kind = self._kind_text(item.kind)
+            if item.shared:
+                kind += f" ({self.translator.t('attachment_shared_mark')})"
+            day, _, hour = item.added_at.partition(" ")
+            values = (kind, item.revision, item.filename, attachments.size_text(item.size), f"{date_db_to_display(day)} {hour}".strip())
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(f"\u2066{value}\u2069" if column >= 2 else value)   # left to right, in Arabic too
+                cell.setToolTip(value)
+                self.table.setItem(index, column, cell)
+        self._refresh_buttons()
+
+    def selected(self) -> list[attachments.Attachment]:
+        return [self.items[row] for row in sorted({index.row() for index in self.table.selectionModel().selectedRows()})]
+
+    def _refresh_buttons(self) -> None:
+        chosen = bool(self.selected())
+        for button in (self.open_button, self.save_button, self.kind_button, self.delete_button):
+            button.setEnabled(chosen)
+
+    def _each(self, things: list[Any], work: Callable[[Any], Any], name: Callable[[Any], str]) -> None:
+        """Do all that can be done, then say once what could not."""
+        failures = []
+        for thing in things:
+            try:
+                work(thing)
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                logger.warning("Attachment refused", exc_info=True)
+                failures.append(f"{name(thing)}: {error_text(self.translator, exc)}")
+        if failures:
+            QMessageBox.warning(self, self.windowTitle(), "\n\n".join(failures))
+
+    def add_files(self, paths: list[str]) -> None:
+        kind = self.kind_combo.currentData()
+        self._each(paths, lambda path: self.store.add(self.repo, self.fiche_id, kind, path), lambda path: Path(path).name)
+        self.refresh()
+
+    def choose_files(self) -> None:
+        patterns = " ".join(f"*{extension}" for extension in attachments.EXTENSIONS)
+        paths, _ = QFileDialog.getOpenFileNames(self, self.translator.t("attachment_add"), "", f"Documents ({patterns})")
+        if paths:
+            self.add_files(paths)
+
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        event.acceptProposedAction()
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        QTimer.singleShot(0, lambda: self.add_files(paths))   # Explorer waits until this returns
+
+    def open_selected(self) -> None:
+        self._each(self.selected(), lambda item: open_document(self.store, item), lambda item: item.filename)
+
+    def save_selected(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, self.translator.t("attachment_save"))
+        if folder:
+            self._each(
+                self.selected(),
+                lambda item: self.store.save(item, attachments.free_path(Path(folder) / attachments.safe_filename(item.filename))),
+                lambda item: item.filename,
+            )
+
+    def change_kind(self, kind: str) -> None:
+        self._each(self.selected(), lambda item: self.store.change_kind(self.repo, item.uid, kind), lambda item: item.filename)
+        self.refresh()
+
+    def delete_selected(self) -> None:
+        chosen, t = self.selected(), self.translator.t
+        message = t("attachment_confirm_delete", count=len(chosen))
+        if any(item.kind in attachments.NUMBER_COLUMNS for item in chosen):
+            message += "\n\n" + t("attachment_confirm_shared")
+        if chosen and confirm(self, self.translator, message):
+            self._each([[item.uid for item in chosen]], self.store.delete, lambda _uids: t("delete"))
+            self.refresh()
+
+
 class BackgroundTask(QObject):
     """Runs fn on a daemon thread and reports back through queued signals.
 
@@ -1533,11 +1713,13 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.translator = translator
         self.remote_app_info: dict[str, Any] = {}
         self.remote_info: dict[str, Any] = {}
+        self.remote_files_info: dict[str, Any] = {}
+        self.changed = False   # something was applied, even if the window is then closed with Later
         self._thread: BackgroundTask | None = None
         self._startup_prompt = bool(startup_prompt)
 
         self.setModal(True)
-        self.resize(760, 420)
+        self.resize(820, 470)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(12)
@@ -1579,6 +1761,13 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.package_label.setStyleSheet("font-weight:700;")
         self.package_sub_label = QLabel()
         self.package_sub_label.setObjectName("MutedLabel")
+        self.files_package_label = QLabel()
+        self.files_package_label.setStyleSheet("font-weight:700;")
+        self.files_package_sub_label = QLabel()
+        self.files_package_sub_label.setObjectName("MutedLabel")
+        self.files_local_value = QLabel("-")
+        self.files_remote_value = QLabel("-")
+        self.files_status_value = QLabel("-")
         self.local_title = QLabel()
         self.remote_title = QLabel()
         self.status_title = QLabel()
@@ -1614,11 +1803,21 @@ class DriveDatabaseUpdateDialog(QDialog):
         package_host = QWidget()
         package_host.setLayout(package_box)
 
+        files_box = QVBoxLayout()
+        files_box.setContentsMargins(0, 0, 0, 0)
+        files_box.setSpacing(2)
+        files_box.addWidget(self.files_package_label)
+        files_box.addWidget(self.files_package_sub_label)
+        files_host = QWidget()
+        files_host.setLayout(files_box)
+
         self.program_button = QPushButton()
         self.program_button.setEnabled(False)
         self.apply_button = QPushButton()
         self.apply_button.setEnabled(False)
-        for button in (self.program_button, self.apply_button):
+        self.files_button = QPushButton()
+        self.files_button.setEnabled(False)
+        for button in (self.program_button, self.apply_button, self.files_button):
             button.setMinimumWidth(190)
             button.setFixedHeight(34)
 
@@ -1636,6 +1835,11 @@ class DriveDatabaseUpdateDialog(QDialog):
         grid.addWidget(self.remote_value, 2, 2)
         grid.addWidget(self.status_value, 2, 3)
         grid.addWidget(self.apply_button, 2, 4)
+        grid.addWidget(files_host, 3, 0)
+        grid.addWidget(self.files_local_value, 3, 1)
+        grid.addWidget(self.files_remote_value, 3, 2)
+        grid.addWidget(self.files_status_value, 3, 3)
+        grid.addWidget(self.files_button, 3, 4)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
@@ -1684,6 +1888,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.check_button.clicked.connect(self.check_updates)
         self.program_button.clicked.connect(self.apply_program_update)
         self.apply_button.clicked.connect(self.apply_update)
+        self.files_button.clicked.connect(self.apply_files_update)
         buttons.rejected.connect(self.reject)
 
         self.apply_language()
@@ -1710,6 +1915,9 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.program_package_sub_label.setText(self.t("drive_program_package_sub"))
         self.package_label.setText(self.t("drive_update_package"))
         self.package_sub_label.setText(self.t("drive_update_package_sub"))
+        self.files_package_label.setText(self.t("drive_files_package"))
+        self.files_package_sub_label.setText(self.t("drive_files_package_sub"))
+        self.files_button.setText(self.t("drive_apply_files_update"))
         self.local_title.setText(self.t("drive_local_version"))
         self.remote_title.setText(self.t("drive_remote_version"))
         self.status_title.setText(self.t("drive_status"))
@@ -1727,6 +1935,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         state = drive_update.load_update_state(self.repo.db_path)
         self.program_local_value.setText(APP_VERSION)
         self.local_value.setText(str(state.get("data_version_applied") or "-"))
+        self.files_local_value.setText(str(state.get("attachments_version_applied") or "-"))
 
     def _set_progress(self, percent: int | None, message: str | None = None) -> None:
         if message:
@@ -1746,6 +1955,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.check_button.setEnabled(False)
         self.program_button.setEnabled(False)
         self.apply_button.setEnabled(False)
+        self.files_button.setEnabled(False)
         if self.close_button is not None:
             self.close_button.setEnabled(False)
         self._set_progress(None if indeterminate else 0, text)
@@ -1754,6 +1964,7 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.check_button.setEnabled(True)
         self.program_button.setEnabled(bool(self.remote_app_info))
         self.apply_button.setEnabled(bool(self.remote_info))
+        self.files_button.setEnabled(bool(self.remote_files_info))
         if self.close_button is not None:
             self.close_button.setEnabled(True)
         self.progress_bar.hide()
@@ -1793,11 +2004,14 @@ class DriveDatabaseUpdateDialog(QDialog):
     def check_updates(self) -> None:
         self.remote_app_info = {}
         self.remote_info = {}
+        self.remote_files_info = {}
         self.program_button.setEnabled(False)
         self.apply_button.setEnabled(False)
+        self.files_button.setEnabled(False)
         self.program_remote_value.setText("-")
         self.program_status_value.setText("-")
         self.remote_value.setText("-")
+        self.files_remote_value.setText("-")
         self.overall_status_value.setText(self.t("drive_checking"))
         self.notes_value.setText("")
         self._run_task(
@@ -1821,6 +2035,14 @@ class DriveDatabaseUpdateDialog(QDialog):
         self.notes_value.setText("-")   # what changed is for developers: it is in CHANGELOG.md
         self.program_button.setEnabled(app_available)
         self.apply_button.setEnabled(data_available)
+        files_available = bool(result.get("files_update"))
+        self.remote_files_info = dict(result.get("files_info") or {}) if files_available else {}
+        self.files_remote_value.setText(str(result.get("remote_files_version") or "-"))
+        self.files_button.setEnabled(files_available)
+        if files_available:
+            self.files_status_value.setText(self.t("drive_files_available"))
+        else:
+            self.files_status_value.setText(self.t("drive_files_up_to_date" if result.get("files_configured") else "drive_not_configured_short"))
 
         if app_available:
             self.program_status_value.setText(self.t("drive_program_available"))
@@ -1948,7 +2170,40 @@ class DriveDatabaseUpdateDialog(QDialog):
         self._refresh_local_version()
         self.notes_value.setText(self.t("drive_backup_created", path=backup_path))
         QMessageBox.information(self, self.t("drive_update_title"), self.t("drive_done"))
-        self.accept()
+        self.remote_info = {}
+        self._applied(self.status_value, "drive_database_up_to_date")
+
+    def _applied(self, status: QLabel, text: str) -> None:
+        """Close, unless something else can still be updated here."""
+        self.changed = True
+        status.setText(self.t(text))
+        self._refresh_local_version()
+        self._clear_busy()
+        if not self.remote_info and not self.remote_files_info:
+            self.accept()
+
+    def apply_files_update(self) -> None:
+        info = self.remote_files_info
+        message = self.t("drive_files_confirm")
+        try:
+            message += "\n\n" + self.t("drive_files_size", size=attachments.size_text(int(info["size"])))
+        except (KeyError, TypeError, ValueError):
+            pass   # the manifest does not have to give it
+        if not info or not confirm(self, self.translator, for_project(self.translator, self.project, message)):
+            return
+        db_path = self.repo.db_path
+        self._run_task(
+            self.t("drive_files_downloading"),
+            lambda progress: drive_update.update_attachments(db_path, info, progress=progress),
+            self._on_files_applied,
+        )
+
+    def _on_files_applied(self, count: int) -> None:
+        message = self.t("attachments_imported", count=count)
+        self.notes_value.setText(message)
+        QMessageBox.information(self, self.t("drive_update_title"), message)
+        self.remote_files_info = {}
+        self._applied(self.files_status_value, "drive_files_up_to_date")
 
 
 class ProjectDialog(QDialog):
@@ -2058,8 +2313,10 @@ class MainWindow(QMainWindow):
 
     def _build_language_menu(self) -> None:
         self.language_menu = QMenu(self)
-        for code, key in [("ar", "language_ar"), ("fr", "language_fr"), ("en", "language_en")]:
-            action = self.language_menu.addAction(self.t(key))
+        for code, name in LANGUAGES.items():   # each in its own language, for whoever cannot read the present one
+            action = self.language_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(code == self.translator.language)
             action.triggered.connect(lambda _checked=False, lang=code: self.set_language(lang))
         self.language_button.setMenu(self.language_menu)
 
@@ -2214,32 +2471,40 @@ class MainWindow(QMainWindow):
         toolbar_layout.setContentsMargins(10, 8, 10, 8)
         toolbar_layout.setSpacing(7)
         self.save_button = ActionButton()
-        self.excel_button = ActionButton()
-        self.word_button = ActionButton()
+        self.export_button = ActionButton()
+        self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.export_menu = QMenu(self)
+        self.excel_action = self.export_menu.addAction("", self.export_excel)
+        self.word_action = self.export_menu.addAction("", self.export_word)
+        self._set_icon(self.excel_action, "excel")
+        self._set_icon(self.word_action, "word")
+        self.export_button.setMenu(self.export_menu)
         self.drive_button = ActionButton()
         self.folder_button = ActionButton()
         self.guide_button = ActionButton()
-        self.telemetry_button = ActionButton()
         self.language_button = ActionButton()
         self.language_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         for button, icon_name, handler in (
             (self.save_button, "save", self.save_current_work),
-            (self.excel_button, "excel", self.export_excel),
-            (self.word_button, "word", self.export_word),
+            (self.export_button, "word", None),
             (self.drive_button, "update", self.open_drive_update_dialog),
             (self.folder_button, "folder", self.open_data_folder),
-            (None, "", None),
             (self.guide_button, "guide", self.open_user_guide),
-            (self.telemetry_button, "telemetry", self.toggle_telemetry),
             (self.language_button, "language", None),
         ):
-            if button is None:
-                toolbar_layout.addStretch(1)
-                continue
             self._configure_action_button(button, icon_name, accent=button is self.save_button)
             if handler is not None:
                 button.clicked.connect(handler)
             toolbar_layout.addWidget(button)
+        # What the selected file has, in the room that is left: it never widens the window.
+        self.documents_label = QLabel()
+        self.documents_label.setTextFormat(Qt.TextFormat.RichText)
+        self.documents_label.setWordWrap(True)
+        self.documents_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.documents_label.setMaximumHeight(38)
+        self.documents_label.setIndent(10)
+        self.documents_label.linkActivated.connect(self.open_documents_of_kind)
+        toolbar_layout.addWidget(self.documents_label, 1)
         root.addWidget(toolbar_frame)
 
         stats_host = QWidget()
@@ -2315,7 +2580,7 @@ class MainWindow(QMainWindow):
         titles.addWidget(self.sort_hint_label)
         title_row.addLayout(titles, 1)
         self.row_buttons: dict[str, QToolButton] = {}
-        for name in ("create", "process", "order", "logistics", "edit", "delete"):
+        for name in ("create", "process", "order", "logistics", "attachments", "edit", "delete"):
             button = ActionButton()
             self._configure_action_button(button, name)
             button.setProperty("danger", name == "delete")
@@ -2477,6 +2742,10 @@ class MainWindow(QMainWindow):
         self.drive_update_action.triggered.connect(self.open_drive_update_dialog)
         self.reset_action = QAction(self)
         self.reset_action.triggered.connect(self.reset_data)
+        self.attachments_export_action = QAction(self)
+        self.attachments_export_action.triggered.connect(self.export_attachments)
+        self.attachments_import_action = QAction(self)
+        self.attachments_import_action.triggered.connect(self.import_attachments)
         self.open_folder_action = QAction(self)
         self.open_folder_action.triggered.connect(self.open_data_folder)
         self.exit_action = QAction(self)
@@ -2485,8 +2754,13 @@ class MainWindow(QMainWindow):
         for action in [self.backup_action, self.restore_action, self.drive_update_action, self.reset_action, self.open_folder_action]:
             self.system_menu.addAction(action)
         self.system_menu.addSeparator()
+        self.system_menu.addAction(self.attachments_export_action)
+        self.system_menu.addAction(self.attachments_import_action)
+        self.system_menu.addSeparator()
         self._create_display_menu()
         self._create_palette_menu()
+        self.telemetry_action = self.system_menu.addAction("", self.toggle_telemetry)
+        self._set_icon(self.telemetry_action, "telemetry")
         self.answer_days_action = self.system_menu.addAction("", self.choose_answer_days)
         self._set_icon(self.answer_days_action, "order")
         self.system_menu.addSeparator()
@@ -2496,6 +2770,8 @@ class MainWindow(QMainWindow):
             (self.restore_action, "restore"),
             (self.drive_update_action, "update"),
             (self.reset_action, "delete"),
+            (self.attachments_export_action, "attachments"),
+            (self.attachments_import_action, "import"),
             (self.open_folder_action, "folder"),
             (self.exit_action, "exit"),
         ):
@@ -2547,6 +2823,7 @@ class MainWindow(QMainWindow):
         self._refresh_projects()
         for table in self.tables.values():
             table.paint_again()
+        self._refresh_documents()
         self.splitter.setSizes(sizes)
         self.tabs_widget.tabBar()._schedule_navigation_button_refresh()
 
@@ -2751,9 +3028,10 @@ class MainWindow(QMainWindow):
         self.developer_mail.setToolTip(self.t("email_tooltip"))
         self.save_button.setText(self.t("save"))
         self.refresh_telemetry_button()
-        self.language_button.setText(self.t("language_switch"))
-        self.excel_button.setText(self.t("export_excel"))
-        self.word_button.setText(self.t("export_word"))
+        self.language_button.setText(self.translator.language.upper())
+        self.export_button.setText(self.t("export_docs"))
+        self.excel_action.setText(f"{self.t('export_excel')}\tCtrl+E")
+        self.word_action.setText(self.t("export_word"))
         self.drive_button.setText(self.t("drive_db_update"))
         self.folder_button.setText(self.t("open_data_short"))
         self.guide_button.setText(self.t("user_guide"))
@@ -2772,8 +3050,7 @@ class MainWindow(QMainWindow):
         )
         self.save_button.setToolTip(f"{self.t('save')} (Ctrl+S)")
         self.language_button.setToolTip(self.t("language_switch_tooltip"))
-        self.excel_button.setToolTip(f"{self.t('export_excel')} (Ctrl+E)")
-        self.word_button.setToolTip(self.t("export_word"))
+        self.export_button.setToolTip(f"{self.t('export_excel')} / {self.t('export_word')}")
         self.drive_button.setToolTip(self.t("drive_update_title"))
         self.folder_button.setToolTip(self.t("open_data_folder"))
         self.import_hint_label.setText(self.t("excel_hint"))
@@ -2794,6 +3071,8 @@ class MainWindow(QMainWindow):
         self.restore_action.setText(self.t("restore_db"))
         self.drive_update_action.setText(self.t("drive_db_update"))
         self.reset_action.setText(self.t("reset_data"))
+        self.attachments_export_action.setText(self.t("attachments_export"))
+        self.attachments_import_action.setText(self.t("attachments_import"))
         self.open_folder_action.setText(self.t("open_data_folder"))
         self.exit_action.setText(self.t("exit"))
         self.display_menu.setTitle(self.t("display_size"))
@@ -2847,13 +3126,9 @@ class MainWindow(QMainWindow):
         self._telemetry_enabled = bool(status.get("enabled"))
         enabled = bool(status.get("enabled"))
         device = str(status.get("device_id") or "")
-        self.telemetry_button.setProperty("accent", enabled)
-        self._set_icon(self.telemetry_button, "telemetry", enabled)
-        self.telemetry_button.setText(self.t("telemetry_button_on") if enabled else self.t("telemetry_button_off"))
+        self.telemetry_action.setText(self.t("telemetry_button_on") if enabled else self.t("telemetry_button_off"))
         tooltip_key = "telemetry_tooltip_on" if enabled else "telemetry_tooltip_off"
-        self.telemetry_button.setToolTip(self.t(tooltip_key, device_id=device))
-        self.telemetry_button.style().unpolish(self.telemetry_button)
-        self.telemetry_button.style().polish(self.telemetry_button)
+        self.telemetry_action.setToolTip(self.t(tooltip_key, device_id=device))
 
     def toggle_telemetry(self) -> None:
         db_path = self.projects.main_db_path
@@ -2881,9 +3156,9 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.information(self, self.t("telemetry_title"), message)
 
-        self.telemetry_button.setEnabled(False)
+        self.telemetry_action.setEnabled(False)
         task = BackgroundTask(_toggle, self)
-        task.finished.connect(lambda: self.telemetry_button.setEnabled(True))
+        task.finished.connect(lambda: self.telemetry_action.setEnabled(True))
         task.finished.connect(task.deleteLater)
         task.succeeded.connect(_done)
         task.failed.connect(lambda message: QMessageBox.warning(self, self.t("telemetry_title"), message))
@@ -2892,7 +3167,7 @@ class MainWindow(QMainWindow):
     def open_drive_update_dialog(self) -> None:
         dialog = DriveDatabaseUpdateDialog(self.repo, self.translator, self, project=self.project, scope=update_scope(self.project, self.projects), device_db_path=self.projects.main_db_path)
         QTimer.singleShot(0, dialog.check_updates)
-        if dialog.exec():
+        if dialog.exec() or dialog.changed:
             self.refresh_all()
 
     def start_device_telemetry(self) -> None:
@@ -2959,7 +3234,7 @@ class MainWindow(QMainWindow):
                 scope=update_scope(self.project, self.projects),
                 device_db_path=self.projects.main_db_path,
             )
-            if dialog.exec():
+            if dialog.exec() or dialog.changed:
                 self.refresh_all()
 
         def _failure(message: str) -> None:
@@ -3183,6 +3458,7 @@ class MainWindow(QMainWindow):
                 actions["order"] = lambda *_: self.open_order_dialog(fiche_id)
             if row.stage >= 3 and (row.has_order or row.stage == 4):
                 actions["logistics"] = lambda *_: self.open_logistics_dialog(fiche_id)
+            actions["attachments"] = lambda *_: self.open_attachments_dialog(row)
         actions["edit"] = lambda *_: self.open_edit_dialog(row)
         actions["delete"] = lambda *_: self.delete_selected(tab_id)
         return actions
@@ -3199,6 +3475,7 @@ class MainWindow(QMainWindow):
         available = self._row_actions(TAB_ORDER[index])
         for name, button in self.row_buttons.items():
             button.setEnabled(name in available)
+        self._refresh_documents()
 
     def show_context_menu(self, tab_id: str, position) -> None:
         row = self.current_row(tab_id)
@@ -3232,6 +3509,89 @@ class MainWindow(QMainWindow):
         dialog = OrderDialog(self.repo, self.translator, fiche_id, self)
         if dialog.exec():
             self.refresh_all()
+
+    def _selected_documents(self) -> tuple[DashboardRow | None, list[attachments.Attachment]]:
+        """The selected submission, and its documents with those of the other ones of its article."""
+        row = self.current_row(TAB_ORDER[self.tabs_widget.currentIndex()])
+        if row is None or not row.fiche_id:
+            return None, []
+        try:
+            return row, attachments.AttachmentStore(self.repo.db_path).for_fiche(self.repo, row.fiche_id)
+        except (OSError, sqlite3.Error):   # the lists must stay usable without the documents
+            logger.exception("The attachments cannot be read")
+            return row, []
+
+    def _refresh_documents(self) -> None:
+        """The kinds of documents of the selected file. A click on one opens it."""
+        row, items = self._selected_documents()
+        present, colours, text = {item.kind for item in items}, palettes.current(), ""
+        if row is not None and not present:
+            text = f'<span style="color:{colours.muted};">{self.t("attachments_no_file")}</span>'
+        elif present:
+            names = [
+                f'<a href="{kind}" style="color:{colours.web}; font-weight:700; text-decoration:none;">'
+                f'{self.t(f"attachment_kind_{kind}").replace(" ", "&nbsp;")}</a>'
+                for kind in attachments.KINDS if kind in present
+            ]
+            text = f'<span style="color:{colours.muted};">{self.t("attachments")}:</span> ' + " &nbsp;•&nbsp; ".join(names)
+        self.documents_label.setText(text)
+        self.documents_label.setToolTip(self.t("attachments_open_hint") if present else "")
+
+    def open_documents_of_kind(self, kind: str) -> None:
+        """Open the only document of this kind; with several, let the user choose."""
+        row, items = self._selected_documents()
+        chosen = [item for item in items if item.kind == kind]
+        if row is None:
+            return
+        if len(chosen) != 1:
+            self.open_attachments_dialog(row)
+            return
+        try:
+            open_document(attachments.AttachmentStore(self.repo.db_path), chosen[0])
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            logger.warning("The document cannot be opened", exc_info=True)
+            QMessageBox.warning(self, self.t("attachments"), error_text(self.translator, exc))
+
+    def open_attachments_dialog(self, row: DashboardRow) -> None:
+        subject = " - ".join(value for value in row.values[:3 if row.kind == "fiche" else 2] if value)
+        try:
+            AttachmentsDialog(self.repo, self.translator, int(row.fiche_id or row.item_id), subject, self).exec()
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            logger.exception("The attachments cannot be opened")
+            QMessageBox.warning(self, self.t("attachments"), error_text(self.translator, exc))
+        self.refresh_all()
+
+    def export_attachments(self) -> None:
+        name = clean_oudex_filename("Pièces jointes Oudex Flow", "db", project=self.project.name)
+        path, _ = QFileDialog.getSaveFileName(self, self.t("attachments_export"), name, "Database (*.db)")
+        if path:
+            self._exchange_attachments(
+                lambda store: store.publish(self.repo, path),
+                lambda count: self.t("attachments_exported", count=count, size=attachments.size_text(os.path.getsize(path))),
+            )
+
+    def import_attachments(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, self.t("attachments_import"), "", "Database (*.db)")
+        if path:
+            self._exchange_attachments(
+                lambda store: store.merge(path, published=False), lambda count: self.t("attachments_imported", count=count)
+            )
+
+    def _exchange_attachments(self, work: Callable[[attachments.AttachmentStore], int], done: Callable[[int], str]) -> None:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        failure, count = "", 0
+        try:
+            count = work(attachments.AttachmentStore(self.repo.db_path))
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            logger.exception("The attachments cannot be exchanged")
+            failure = error_text(self.translator, exc)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if failure:
+            QMessageBox.warning(self, self.t("attachments"), failure)
+            return
+        self.refresh_all()
+        QMessageBox.information(self, self.t("attachments"), done(count))
 
     def show_note(self, column: str, row: DashboardRow) -> None:
         """The whole remark; its button opens the window where it can be changed."""
@@ -3308,6 +3668,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self.repo.close()
+        attachments.forget_opened()
         super().closeEvent(event)
 
 

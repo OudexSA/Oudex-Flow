@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Collection
 from urllib.parse import urlencode, urljoin
 
-from . import projects
+from . import attachments, projects
 from .constants import APP_TITLE, APP_VERSION
 from .utils import resource_path
 
@@ -163,6 +163,7 @@ def load_update_state(db_path: str | os.PathLike[str]) -> dict[str, Any]:
         data = {}
     data.setdefault("data_version_applied", "")
     data.setdefault("data_filename_applied", "")
+    data.setdefault("attachments_version_applied", "")
     data.setdefault("app_version_installed", "")
     data.setdefault("app_filename_installed", "")
     data.setdefault("last_check", 0)
@@ -206,26 +207,37 @@ def published_projects(manifest: dict[str, Any] | None) -> dict[str, str]:
     return {name: projects.word_mark(str(word or "")) for name, word in found.items()}
 
 
-def manifest_database_info(manifest: dict[str, Any] | None, project: str = "", *, main: bool = False) -> dict[str, Any]:
-    """The published database of a project (see projects.py), by its name; without a name, of the main one.
+def _project_section(manifest: dict[str, Any] | None, project: str, main: bool) -> dict[str, Any]:
+    """What is published for a project (see projects.py), by its name; without a name, for the main one.
 
-    The others are in ``projects``: {"NAME": {"data_db_only": {...}}}, and ``main_project`` names the main one.
-    ``main`` is for the main project of this computer: with a name that is not published, it stays the main one.
-    Any other project with such a name receives nothing.
+    The others are in ``projects``: {"NAME": {"data_db_only": {...}, "attachments": {...}}}, and ``main_project`` names
+    the main one. ``main`` is for the main project of this computer: with a name that is not published, it stays the
+    main one. Any other project with such a name receives nothing.
     """
     section = manifest_product_section(manifest)
     others = section.get("projects")
     others = others if isinstance(others, dict) else {}
     own = next((info for name, info in others.items() if project and _same_name(name, project)), None)
     if own is not None:
-        section = own if isinstance(own, dict) else {}
-    elif project and not main and not _same_name(str(section.get("main_project") or ""), project):
+        return own if isinstance(own, dict) else {}
+    if project and not main and not _same_name(str(section.get("main_project") or ""), project):
         return {}
+    return section
+
+
+def manifest_database_info(manifest: dict[str, Any] | None, project: str = "", *, main: bool = False) -> dict[str, Any]:
+    section = _project_section(manifest, project, main)
     for key in ("data_db_only", "database", "data"):
         info = section.get(key)
         if isinstance(info, dict) and info:
             return dict(info)
     return {}
+
+
+def manifest_attachments_info(manifest: dict[str, Any] | None, project: str = "", *, main: bool = False) -> dict[str, Any]:
+    """The published documents of a project (see attachments.py): a file of their own, with a version of its own."""
+    info = _project_section(manifest, project, main).get("attachments")
+    return dict(info) if isinstance(info, dict) else {}
 
 
 def manifest_app_info(manifest: dict[str, Any] | None) -> dict[str, Any]:
@@ -322,14 +334,19 @@ def check_updates(
     published = published_projects(manifest)
     locked = projects.is_locked(published, opened, project, main=main)
     data_info = {} if locked else manifest_database_info(manifest, project, main=main)
+    files_info = {} if locked else manifest_attachments_info(manifest, project, main=main)
     app_configured = _has_downloadable_file(app_info)
     data_configured = _has_downloadable_file(data_info)
+    files_configured = _has_downloadable_file(files_info)
 
     local_data_version = str(state.get("data_version_applied") or "")
     remote_app_version = str(app_info.get("version") or "")
     remote_data_version = str(data_info.get("version") or "")
     app_update = app_configured and is_newer_version(remote_app_version, local_app_version)
     data_update = data_configured and is_newer_version(remote_data_version, local_data_version)
+    local_files_version = str(state.get("attachments_version_applied") or "")
+    remote_files_version = str(files_info.get("version") or "")
+    files_update = files_configured and is_newer_version(remote_files_version, local_files_version)
 
     notes = []
     if app_info.get("notes"):
@@ -337,11 +354,11 @@ def check_updates(
     if data_info.get("notes"):
         notes.append(str(data_info.get("notes")))
 
-    if failures and not (app_update or data_update):
+    if failures and not (app_update or data_update or files_update):
         raise failures[0]   # "up to date" would be a guess
-    if app_update or data_update:
+    if app_update or data_update or files_update:
         status = "available"
-    elif app_configured or data_configured or repository:
+    elif app_configured or data_configured or files_configured or repository:
         status = "up_to_date"
     else:
         status = "not_configured"
@@ -355,6 +372,10 @@ def check_updates(
         "data_configured": data_configured,
         "app_update": app_update,
         "data_update": data_update,
+        "files_info": files_info,
+        "files_configured": files_configured,
+        "files_update": files_update,
+        "remote_files_version": remote_files_version,
         "local_app_version": local_app_version,
         "local_data_version": local_data_version,
         "remote_app_version": remote_app_version,
@@ -552,6 +573,29 @@ def download_database_update(
         raise ValueError("Downloaded database checksum does not match manifest sha256.")
     _emit(progress, 95, "Preparing database...")
     return _extract_db_from_package(downloaded)
+
+
+def update_attachments(
+    db_path: str | os.PathLike[str],
+    files_info: dict[str, Any],
+    *,
+    progress: ProgressCallback | None = None,
+) -> int:
+    """Download the published documents, add them to those of this computer, and return how many are new."""
+    downloaded = _download_path(str(files_info.get("filename") or attachments.FILENAME))
+    try:
+        download_drive_file(str(files_info.get("drive_file_id") or "").strip(), downloaded, progress=progress)
+        expected_sha = str(files_info.get("sha256") or "").strip().lower()
+        if expected_sha and sha256_file(downloaded) != expected_sha:
+            raise ValueError("The downloaded documents do not match the sha256 of the manifest.")
+        _emit(progress, 95, "")
+        added = attachments.AttachmentStore(db_path).merge(downloaded, published=True)
+    finally:
+        shutil.rmtree(Path(downloaded).parent, ignore_errors=True)   # it can be large
+    state = load_update_state(db_path)
+    state["attachments_version_applied"] = str(files_info.get("version") or "").strip()
+    save_update_state(db_path, state)
+    return added
 
 
 def download_program_update(

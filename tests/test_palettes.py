@@ -57,7 +57,7 @@ class PaletteTests(unittest.TestCase):
     def test_texts_are_readable_with_every_palette(self) -> None:
         for name, colours in palettes.PALETTES.items():
             surfaces = (colours.window, colours.card, colours.field, colours.row)
-            pairs = [(getattr(colours, text), back) for text in ("text", "muted", "soft", "link", "danger", "warning") for back in surfaces]
+            pairs = [(getattr(colours, text), back) for text in ("text", "muted", "soft", "link", "web", "danger", "warning") for back in surfaces]
             pairs += [(colours.on_accent, back) for back in (colours.accent, colours.accent_hover, colours.accent_pressed)]
             pairs += [(colours.text, back) for back in (colours.button, colours.button_hover, colours.tab_on, colours.card_on, colours.danger_back)]
             pairs += [(colours.muted, colours.card_on), (colours.link, colours.button), (colours.menu, colours.button), (colours.head, colours.row)]
@@ -117,9 +117,9 @@ class PaletteTests(unittest.TestCase):
             window = ui.MainWindow()
             self.addCleanup(shiboken6.delete, window)
             self.addCleanup(lambda: window.repo.close())
-            for enabled in (True, False):
-                window.refresh_telemetry_button({"enabled": enabled})
-                self.assertEqual(("telemetry", enabled), window._icons[window.telemetry_button])
+            self.assertEqual({window.save_button}, {target for target, (_name, accent) in window._icons.items() if accent})
+            window.refresh_telemetry_button({"enabled": True})
+            self.assertEqual(window.t("telemetry_button_on"), window.telemetry_action.text())
 
     def test_a_deleted_widget_is_forgotten(self) -> None:
         label = QLabel()

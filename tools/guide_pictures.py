@@ -24,8 +24,9 @@ from make_demo_database import fill  # noqa: E402
 from PySide6.QtCore import QEventLoop, QPoint, QRect, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
-from oudex_dossierflow import drive_update, palettes, ui  # noqa: E402
+from oudex_dossierflow import attachments, drive_update, palettes, ui  # noqa: E402
 from oudex_dossierflow.constants import APP_VERSION, TAB_ORDER  # noqa: E402
+from oudex_dossierflow.database import DossierFlowRepository  # noqa: E402
 
 WINDOW = (1366, 760)
 
@@ -43,6 +44,7 @@ class Camera:
         palettes.MANAGER.name = palettes.DEFAULT   # not the choice of whoever makes the guide
         self.window = ui.MainWindow()
         fill(self.window.repo, language)
+        attach_documents(self.window.repo, folder)
         self.window.translator.set_language(language)
         ui.install_qt_translation(language)
         self.window.apply_language()
@@ -91,6 +93,17 @@ class Camera:
         (self.folder / "pictures.json").write_text(json.dumps(self.places), encoding="utf-8")
 
 
+def attach_documents(repo: DossierFlowRepository, folder: Path) -> None:
+    """Invented ones, on the first file that waits for an answer."""
+    waiting = repo.conn.execute("SELECT id FROM fiches WHERE stage=1 ORDER BY id LIMIT 1").fetchone()["id"]
+    code = repo.get_fiche(waiting)["fn_code"]
+    for kind, name, size in ((attachments.SHEET, f"{code}_rev01.pdf", 1_800_000), (attachments.SENT_NOTE, "BE.pdf", 240_000), (attachments.OTHER, f"{code}.dwg", 640_000)):
+        source = folder / name
+        source.write_bytes(bytes(size))
+        attachments.AttachmentStore(repo.db_path).add(repo, waiting, kind, source)
+        source.unlink()
+
+
 def fiche_id(window: ui.MainWindow, tab: str) -> int:
     row = window.tables[tab].row_context(0)
     return row.fiche_id or row.item_id
@@ -104,8 +117,8 @@ def main() -> int:
     camera.take(
         "main",
         window,
-        [window.save_button, window.folder_button],
-        [window.guide_button, window.language_button],
+        [window.save_button, window.language_button],
+        [window.documents_label],
         list(window.stat_cards.values()),
         [window.form_stack.parentWidget()],
         list(window.row_buttons.values()),
@@ -140,6 +153,21 @@ def main() -> int:
     )
     status.close()
 
+    waiting = next(row for row in map(window.tables["in_progress"].row_context, range(window.tables["in_progress"].rowCount())) if row.values[1] == "FN09")
+    documents = ui.AttachmentsDialog(window.repo, window.translator, waiting.fiche_id or waiting.item_id, " - ".join(waiting.values[:3]), window)
+    documents.resize(820, 420)
+    camera.show(documents)
+    documents.table.selectRow(0)
+    camera.take(
+        "attachments",
+        documents,
+        [documents.kind_combo],
+        [documents.add_button],
+        [documents.table],
+        [documents.open_button, documents.save_button, documents.kind_button, documents.delete_button],
+    )
+    documents.close()
+
     logistics = ui.LogisticsDialog(window.repo, window.translator, fiche_id(window, "in_transit"), window)
     logistics.resize(1080, 620)
     camera.show(logistics)
@@ -162,7 +190,7 @@ def main() -> int:
         {"status": "up_to_date", "app_configured": True, "remote_app_version": APP_VERSION, "notes": "-"}, notify=False
     )
     camera.show(update)
-    camera.take("update", update, [update.check_button], [update.program_button], [update.apply_button])
+    camera.take("update", update, [update.check_button], [update.program_button], [update.apply_button], [update.files_button])
     update.close()
 
     camera.tab("all_articles")

@@ -24,7 +24,7 @@ from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from oudex_dossierflow import backups, display, drive_update, icons, projects, ui
+from oudex_dossierflow import attachments, backups, display, drive_update, icons, projects, ui
 from oudex_dossierflow.constants import BRIDGE_VERSION, TAB_DEFINITIONS, TAB_ORDER, USER_GUIDES
 from oudex_dossierflow.database import DashboardRow, DossierFlowRepository
 from oudex_dossierflow.exporters import _build_sheet_specs, export_to_excel, export_to_word
@@ -843,8 +843,34 @@ class MainWindowTests(RepoTestCase):
         self.window.tabs_widget.setCurrentIndex(TAB_ORDER.index("submitted"))
         self.assertEqual(enabled(), set())
         self.table.setCurrentCell(0, 0)
-        self.assertEqual(enabled(), {"process", "edit", "delete"})
+        self.assertEqual(enabled(), {"process", "attachments", "edit", "delete"})
         self.assertIn("(3)", self.window.tabs_widget.tabText(TAB_ORDER.index("submitted")))
+
+    def test_the_toolbar_names_the_documents_of_the_selection(self) -> None:
+        window, label = self.window, self.window.documents_label
+        window.tabs_widget.setCurrentIndex(TAB_ORDER.index("submitted"))
+        self.assertEqual("", label.text())
+        self.table.setCurrentCell(0, 0)
+        self.assertIn(window.t("attachments_no_file"), label.text())
+        fiche_id = self.table.row_context(0).fiche_id
+        store = attachments.AttachmentStore(window.repo.db_path)
+        for kind in (attachments.RETURN_NOTE, attachments.SHEET):
+            source = self.folder / f"{kind}.pdf"
+            source.write_text(kind, encoding="utf-8")
+            store.add(window.repo, fiche_id, kind, source)
+        window.refresh_all()
+        self.assertEqual([attachments.SHEET, attachments.RETURN_NOTE], re.findall('href="([^"]+)"', label.text()))
+        opened = []
+        with patch.object(ui, "open_document", lambda _store, item: opened.append(item.filename)):
+            window.open_documents_of_kind(attachments.SHEET)
+        self.assertEqual(["sheet.pdf"], opened)
+        with patch.object(ui.MainWindow, "open_attachments_dialog", lambda _self, row: opened.append(row.fiche_id)):
+            source.write_text("second", encoding="utf-8")
+            store.add(window.repo, fiche_id, attachments.SHEET, source)
+            window.open_documents_of_kind(attachments.SHEET)
+        self.assertEqual(fiche_id, opened[-1])
+        self.table.clearSelection()
+        self.assertEqual("", label.text())
 
     def test_the_guide_opens_in_the_language_of_the_interface(self) -> None:
         opened: list[str] = []

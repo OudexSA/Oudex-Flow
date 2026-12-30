@@ -53,15 +53,15 @@ Oudex Flow suit chaque article d’un projet : son dossier technique, la décisi
 
 1. Lancez l’installateur et suivez les étapes. Windows peut demander l’autorisation d’un administrateur.
 2. Ouvrez **Oudex Flow** depuis le menu Démarrer.
-3. Cliquez sur [[language_switch]] et choisissez l’arabe, le français ou l’anglais. Le programme retient ce choix.
+3. Cliquez sur le bouton au globe (`AR`, `FR` ou `EN`) et choisissez l’arabe, le français ou l’anglais. Le programme retient ce choix.
 
 Une nouvelle version s’installe par-dessus l’ancienne : les données restent en place.
 
 ## La fenêtre principale
 
 ![main] La fenêtre principale
-(1) Enregistrement, exports, mises à jour et dossier des données
-(2) Ce guide, le suivi de l’appareil et la langue
+(1) Enregistrement, exports, mises à jour, dossier des données, ce guide et la langue
+(2) Les documents du dossier sélectionné. Cliquez sur un type pour l’ouvrir
 (3) Les chiffres du projet. Cliquez sur une carte pour ouvrir sa liste
 (4) Envoyer un dossier, ou ajouter un article au catalogue
 (5) Ce que vous pouvez faire de la ligne sélectionnée
@@ -178,6 +178,24 @@ Un nouveau dossier est créé pour la nouvelle révision. Le dossier rejeté res
 
 Le dossier passe dans [[tab_ordered]]. Pour annuler une commande saisie par erreur, cochez de nouveau [[not_yet]].
 
+## Joindre les documents
+
+![attachments] Les documents d’un dossier
+(1) Type du document à ajouter
+(2) Choisir les fichiers. Vous pouvez aussi les déposer dans la fenêtre
+(3) Les documents du dossier, et ceux des autres révisions de l’article
+(4) Ouvrir, copier, corriger le type ou supprimer
+
+1. Sélectionnez le dossier et cliquez sur [[attachments]].
+2. Choisissez le type : [[attachment_kind_sheet]], [[attachment_kind_sent_note]], [[attachment_kind_answer]], [[attachment_kind_return_note]] ou [[attachment_kind_other]].
+3. Cliquez sur [[attachment_add]].
+
+Quand un dossier est sélectionné, la barre d’outils nomme les types de documents qu’il a. Un clic sur un type ouvre le document, ou cette fenêtre s’il y en a plusieurs.
+
+> tip: Joignez un bordereau une seule fois : il est affiché dans tous les dossiers qui portent le même numéro.
+
+> note: Les fichiers s’ouvrent en lecture seule. Pour remplacer un document, ajoutez le nouveau et supprimez l’ancien. Les programmes (`.exe`) sont refusés, et un fichier ne peut pas dépasser 200 Mo.
+
 ## Corriger ou supprimer
 
 [[edit]] ouvre tout ce qui a été saisi sur l’article et son dossier : codes, désignations, remarques, révision, dates, bordereaux, décision, motif, réserves et commande. Dans [[tab_all_articles]], il s’agit de la dernière soumission. Un changement du code article s’applique au catalogue et à tous ses dossiers.
@@ -230,7 +248,7 @@ Double-cliquez sur un conteneur dans sa liste pour copier son numéro et ouvrir 
 
 ## Rapports Excel et Word
 
-Cliquez sur [[export_excel]] ou [[export_word]] et choisissez l’emplacement. Le rapport a une partie par état, dans la langue de l’interface, et contient toutes les données : la recherche ne le limite pas.
+Cliquez sur [[export_docs]], choisissez [[export_excel]] ou [[export_word]], et choisissez l’emplacement. Le rapport a une partie par état, dans la langue de l’interface, et contient toutes les données : la recherche ne le limite pas.
 
 > note: Si le rapport est ouvert dans Excel ou Word, fermez-le avant de l’écrire de nouveau sous le même nom.
 
@@ -238,7 +256,7 @@ Cliquez sur [[export_excel]] ou [[export_word]] et choisissez l’emplacement. L
 
 ## Où sont les données
 
-Toutes les données sont dans un seul fichier de cet ordinateur, dans `%APPDATA%\OudexDossierFlow`. [[open_data_short]] ouvre ce dossier. Chaque saisie est enregistrée aussitôt : [[save]] n’est qu’une précaution de plus.
+Toutes les données sont sur cet ordinateur, dans `%APPDATA%\OudexDossierFlow` : une base pour le projet, et une autre, `Oudex_Flow_Attachments.db`, pour ses pièces jointes. [[open_data_short]] ouvre ce dossier. Chaque saisie est enregistrée aussitôt : [[save]] n’est qu’une précaution de plus.
 
 ## Sauvegardes
 
@@ -251,6 +269,8 @@ Toutes les données sont dans un seul fichier de cet ordinateur, dans `%APPDATA%
 Les sauvegardes automatiques sont dans le dossier `Backups`, à l’intérieur du dossier des données.
 
 > important: Ces sauvegardes sont sur le même disque que les données. De temps en temps, gardez une copie sur un autre disque.
+
+> caution: Ces sauvegardes ne contiennent pas les pièces jointes. Pour en garder une copie, ouvrez le menu [[settings]] et cliquez sur [[attachments_export]]. [[attachments_import]] les remet en place, sans retirer celles qui y sont déjà.
 
 ### Restaurer une sauvegarde
 
@@ -267,6 +287,7 @@ Les données actuelles sont d’abord sauvegardées. Un fichier qui n’est pas 
 (1) Chercher les mises à jour maintenant
 (2) Installer le nouveau programme
 (3) Remplacer la base par celle qui est publiée
+(4) Ajouter les pièces jointes publiées
 
 Le programme cherche les mises à jour à son démarrage, et affiche cette fenêtre s’il en trouve une.
 
@@ -275,9 +296,11 @@ Le programme cherche les mises à jour à son démarrage, et affiche cette fenê
 
 > caution: [[drive_apply_database_update]] remplace **toutes** vos données par la base publiée par votre organisation. Ce que vous avez saisi depuis n’est alors plus que dans la sauvegarde faite juste avant.
 
+[[drive_apply_files_update]] ajoute les pièces jointes publiées, dans un fichier à part. Celles que vous avez ajoutées sur cet ordinateur restent.
+
 ## Suivi de l’appareil
 
-Dans la version préparée pour une organisation, le programme peut envoyer le nom de l’ordinateur, le nom d’utilisateur Windows, les versions du système, du programme et de la base, et les moments où il est ouvert, fermé ou mis à jour. Il n’envoie jamais vos articles ni vos dossiers. Le bouton de la barre d’outils active ou désactive ce suivi. La version publique n’envoie rien.
+Dans la version préparée pour une organisation, le programme peut envoyer le nom de l’ordinateur, le nom d’utilisateur Windows, les versions du système, du programme et de la base, et les moments où il est ouvert, fermé ou mis à jour. Il n’envoie jamais vos articles ni vos dossiers. Le menu [[settings]] active ou désactive ce suivi. La version publique n’envoie rien.
 
 # {#trouble} Raccourcis et problèmes
 
