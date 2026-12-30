@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QDate, QLibraryInfo, QObject, QRectF, QSettings, QSize, QStringListModel, Qt, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtCore import QDate, QEvent, QLibraryInfo, QObject, QRectF, QSettings, QSize, QStringListModel, Qt, QTimer, QTranslator, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QProxyStyle,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QStatusBar,
@@ -423,8 +424,12 @@ class StatCard(QFrame):
         super().mousePressEvent(event)
 
 
+NOTE_COLUMNS = {"remarks", "remark", "reason", "reservations"}
+
+
 class DataTable(QTableWidget):
     row_double_clicked = Signal(str)
+    note_clicked = Signal(str, object)   # column, row
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -436,6 +441,7 @@ class DataTable(QTableWidget):
         self._sort: tuple[int, Qt.SortOrder] | None = None
         self._columns_sized = False
         self.itemDoubleClicked.connect(self._emit_double_click)
+        self.itemClicked.connect(self._emit_note)
         self.setAlternatingRowColors(True)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
@@ -468,6 +474,12 @@ class DataTable(QTableWidget):
             self._sort = None
         if self._translator is not None:
             self.populate(self._translator, self._rows, self._icon_map)
+
+    def _emit_note(self, item: QTableWidgetItem) -> None:
+        """A click on a remark shows it whole; with Ctrl or Shift, the user is selecting rows."""
+        key = self.column_keys[item.column()]
+        if key in NOTE_COLUMNS and item.text().strip() and not QGuiApplication.keyboardModifiers():
+            self.note_clicked.emit(key, self.row_context(item.row()))
 
     def paint_again(self) -> None:
         """After another choice of colours."""
@@ -627,147 +639,258 @@ class OrderDialog(QDialog):
         super().accept()
 
 
+DECISION_ORDER = ("in_progress", "approved_a", "approved_b", "rejected_c")
+
+
+class NoteDialog(QDialog):
+    """A whole remark, which a cell of a table cannot show. Accepted when the user wants to change it."""
+
+    def __init__(self, translator: Translator, title: str, subject: str, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(520, 300)
+        layout = QVBoxLayout(self)
+        heading = QLabel(subject)
+        heading.setWordWrap(True)
+        heading.setTextFormat(Qt.TextFormat.PlainText)
+        palettes.paint(heading, "font-size: 11.5pt; font-weight: 700; color: @link@;")
+        layout.addWidget(heading)
+        self.text = QTextEdit()
+        self.text.setPlainText(text)
+        self.text.setReadOnly(True)
+        layout.addWidget(self.text, 1)
+        buttons = QDialogButtonBox()
+        self.edit_button = buttons.addButton(translator.t("edit"), QDialogButtonBox.ButtonRole.AcceptRole)
+        self.close_button = buttons.addButton(translator.t("drive_close"), QDialogButtonBox.ButtonRole.RejectRole)
+        self.close_button.setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+def typed(field: QLineEdit, before: str | None) -> str:
+    """The text of a field; what was not touched keeps its line breaks, which a line cannot hold."""
+    return field.text() if field.text() != QLineEdit(before or "").text() else before or ""
+
+
+def note_field(text: str) -> QTextEdit:
+    field = QTextEdit()
+    field.setAcceptRichText(False)
+    field.setTabChangesFocus(True)
+    field.setPlainText(text)
+    field.setFixedHeight(64)
+    return field
+
+
 class EditDialog(QDialog):
+    """Everything that was typed about an article and its file, to correct a mistake."""
+
     def __init__(self, repo: DossierFlowRepository, translator: Translator, row: DashboardRow, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.repo = repo
         self.translator = translator
         self.row = row
-
-        self.resize(460, 280)
+        t = translator.t
+        self.setWindowTitle(t("edit"))
+        self.resize(560, 300)
         layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self.code_ref_label = QLabel()
-        self.first_label = QLabel()
-        self.second_label = QLabel()
-        self.code_ref_edit = QLineEdit()
-        self.first_edit = QLineEdit()
-        self.second_edit = QLineEdit()
-        form.addRow(self.code_ref_label, self.code_ref_edit)
-        form.addRow(self.first_label, self.first_edit)
-        form.addRow(self.second_label, self.second_edit)
-        layout.addLayout(form)
-        self.form = form
-        self.fiche_data = None
-        self.can_edit_order = False
+        page = QWidget()
+        self.form = form = QFormLayout(page)
+        area = QScrollArea()   # for the small screens
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        layout.addWidget(area, 1)
 
-        if row.kind == "ref":
-            data = self.repo.get_ref(row.ref_id or row.item_id)
-            self.code_ref_edit.setText(data["code_ref"] if data else "")
-            self.first_edit.setText(data["designation"] if data else "")
-            self.second_edit.setText(data["remarques"] if data else "")
-        else:
-            data = self.repo.get_fiche(row.fiche_id or row.item_id)
-            self.fiche_data = data
-            ref_data = self.repo.get_ref(int(data["ref_id"])) if data and data["ref_id"] is not None else None
-            self.code_ref_edit.setText(ref_data["code_ref"] if ref_data else "")
-            self.first_edit.setText(data["fn_code"] if data else "")
-            self.second_edit.setText(data["designation_snap"] if data else "")
+        self.fiche_id = row.fiche_id if row.kind == "ref" else row.fiche_id or row.item_id
+        data = self.fiche_data = self.repo.get_fiche(self.fiche_id) if self.fiche_id else None
+        self.ref_id = int(data["ref_id"]) if data and data["ref_id"] is not None else row.ref_id or row.item_id
+        ref = self.repo.get_ref(self.ref_id)
 
-            self.resize(520, 520)
-            self.sent_date_label = QLabel()
-            self.sent_date_edit = OptionalDateField(translator)
-            self.sent_date_edit.set_db_value(data["date_envoi"] if data else None)
-            self.sent_bordereau_label = QLabel()
-            self.sent_bordereau_edit = QLineEdit(data["ref_bordereau"] if data else "")
-
-            self.response_received_label = QLabel()
-            self.response_received_check = QCheckBox()
-            self.response_date_label = QLabel()
-            self.response_date_edit = DateField()
-            self.response_bordereau_label = QLabel()
-            self.response_bordereau_edit = QLineEdit(data["ref_bordereau_retour"] if data else "")
-            has_response = bool(data and (data["date_retour"] or data["ref_bordereau_retour"]))
-            self.response_received_check.setChecked(has_response)
-            self.response_date_edit.setDate(parse_db_date(data["date_retour"]) if data and data["date_retour"] else QDate.currentDate())
-            self.response_received_check.toggled.connect(self._toggle_response_fields)
-
-            form.addRow(self.sent_date_label, self.sent_date_edit)
-            form.addRow(self.sent_bordereau_label, self.sent_bordereau_edit)
-            form.addRow(self.response_received_label, self.response_received_check)
-            form.addRow(self.response_date_label, self.response_date_edit)
-            form.addRow(self.response_bordereau_label, self.response_bordereau_edit)
-
-            self.can_edit_order = bool(data and int(data["stage"] or 0) == 3)
-            if self.can_edit_order:
-                self.order_confirmed_label = QLabel()
-                self.order_confirmed_check = QCheckBox()
-                self.order_date_label = QLabel()
-                self.order_date_edit = DateField()
-                has_order = bool(data["date_commande"])
-                self.order_confirmed_check.setChecked(has_order)
-                self.order_date_edit.setDate(parse_db_date(data["date_commande"]) if has_order else QDate.currentDate())
-                self.order_confirmed_check.toggled.connect(lambda checked: self.order_date_edit.setEnabled(checked))
-                form.addRow(self.order_confirmed_label, self.order_confirmed_check)
-                form.addRow(self.order_date_label, self.order_date_edit)
-
-            self._toggle_response_fields(has_response)
-            if self.can_edit_order:
-                self.order_date_edit.setEnabled(self.order_confirmed_check.isChecked())
+        self.code_ref_edit = QLineEdit(ref["code_ref"] if ref else "")
+        self.ref_designation = (ref["designation"] if ref else "") or ""
+        self.ref_designation_edit = QLineEdit(self.ref_designation)
+        self.remarks_edit = note_field((ref["remarques"] if ref else "") or "")
+        if data:
+            self._add_heading("edit_article")
+        form.addRow(t("code_ref"), self.code_ref_edit)
+        form.addRow(t("designation"), self.ref_designation_edit)
+        form.addRow(t("remarks"), self.remarks_edit)
+        if data:
+            self._add_fiche_fields(data)
+        for field in [*page.findChildren(QComboBox), *page.findChildren(QDateEdit)]:
+            field.installEventFilter(self)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.apply_language()
 
-    def apply_language(self) -> None:
-        self.setWindowTitle(self.translator.t("edit"))
-        self.code_ref_label.setText(self.translator.t("code_ref"))
-        if self.row.kind == "ref":
-            self.first_label.setText(self.translator.t("designation"))
-            self.second_label.setText(self.translator.t("remarks"))
-        else:
-            self.first_label.setText(self.translator.t("fn_code"))
-            self.second_label.setText(self.translator.t("designation"))
-            self.sent_date_label.setText(self.translator.t("sent_date"))
-            self.sent_bordereau_label.setText(self.translator.t("sent_bordereau"))
-            self.response_received_label.setText(self.translator.t("response_received"))
-            self.response_date_label.setText(self.translator.t("response_date"))
-            self.response_bordereau_label.setText(self.translator.t("response_bordereau"))
-            if self.can_edit_order:
-                self.order_confirmed_label.setText(self.translator.t("order_confirmed"))
-                self.order_date_label.setText(self.translator.t("order_date"))
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # type: ignore[override]
+        """The wheel moves the page; it must not change a date or a decision on its way."""
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
 
-    def _toggle_response_fields(self, checked: bool) -> None:
-        if self.row.kind == "ref":
+    def _add_heading(self, key: str) -> None:
+        heading = QLabel(self.translator.t(key))
+        palettes.paint(heading, "font-size: 11.5pt; font-weight: 700; color: @link@;")
+        self.form.addRow(heading)
+
+    def _add_fiche_fields(self, data: sqlite3.Row) -> None:
+        t, form = self.translator.t, self.form
+        self.resize(640, min(860, QGuiApplication.primaryScreen().availableGeometry().height() - 60))
+        self._add_heading("edit_file")
+        self.fn_edit = QLineEdit(data["fn_code"] or "")
+        self.designation_edit = QLineEdit(data["designation_snap"] or "")
+        self.revision_combo = QComboBox()
+        self.revision_combo.addItems([f"{value:02d}" for value in range(1, 100)])
+        select_or_add(self.revision_combo, str(data["revision"] or "01").strip())
+        self.sent_date_edit = OptionalDateField(self.translator)
+        self.sent_date_edit.set_db_value(data["date_envoi"])
+        self.sent_bordereau_edit = QLineEdit(data["ref_bordereau"] or "")
+        form.addRow(t("fn_code"), self.fn_edit)
+        form.addRow(t("designation"), self.designation_edit)
+        form.addRow(t("revision"), self.revision_combo)
+        form.addRow(t("sent_date"), self.sent_date_edit)
+        form.addRow(t("sent_bordereau"), self.sent_bordereau_edit)
+
+        self._add_heading("edit_answer")
+        self.decision_combo = QComboBox()
+        for code in DECISION_ORDER:
+            self.decision_combo.addItem(t(f"decision_{code}"), code)
+        self.old_decision = self.repo.normalize_status_code(data["statut"])
+        self.decision_combo.setCurrentIndex(self.decision_combo.findData(self.old_decision))
+        self.response_received_check = QCheckBox()
+        self.response_received_check.setChecked(bool(data["date_retour"] or data["ref_bordereau_retour"]))
+        self.response_date_edit = DateField()
+        self.response_date_edit.setDate(parse_db_date(data["date_retour"]) if data["date_retour"] else QDate.currentDate())
+        self.response_bordereau_edit = QLineEdit(data["ref_bordereau_retour"] or "")
+        self.reason_label = QLabel()
+        self.reason_edit = note_field(data["motif"] or "")
+        self.lifted_date = OptionalDateField(self.translator)
+        self.lifted_date.na_check.setText(t("not_yet"))
+        self.lifted_date.set_db_value(data["date_levee"])
+        self.order_confirmed_check = QCheckBox()
+        self.order_confirmed_check.setChecked(bool(data["date_commande"]))
+        self.order_date_edit = DateField()
+        self.order_date_edit.setDate(parse_db_date(data["date_commande"]) if data["date_commande"] else QDate.currentDate())
+        self.shipped = bool(self.repo.fetch_shipments(int(data["id"])))
+        form.addRow(t("decision"), self.decision_combo)
+        form.addRow(t("response_received"), self.response_received_check)
+        form.addRow(t("response_date"), self.response_date_edit)
+        form.addRow(t("response_bordereau"), self.response_bordereau_edit)
+        form.addRow(self.reason_label, self.reason_edit)
+        form.addRow(t("reservations_lifted"), self.lifted_date)
+        form.addRow(t("order_confirmed"), self.order_confirmed_check)
+        form.addRow(t("order_date"), self.order_date_edit)
+
+        self.response_received_check.toggled.connect(self._refresh_fields)
+        self.order_confirmed_check.toggled.connect(self._refresh_fields)
+        self.decision_combo.currentIndexChanged.connect(self._decision_chosen)
+        self._refresh_fields()
+
+    def _decision_chosen(self) -> None:
+        self.response_received_check.setChecked(self.decision_combo.currentData() != "in_progress")
+        self._refresh_fields()
+
+    def _refresh_fields(self) -> None:
+        decision = self.decision_combo.currentData()
+        for field, shown in (
+            (self.reason_edit, decision in {"rejected_c", "approved_b"}),
+            (self.lifted_date, decision == "approved_b"),
+            (self.order_confirmed_check, decision in {"approved_a", "approved_b"}),
+            (self.order_date_edit, decision in {"approved_a", "approved_b"}),
+        ):
+            self.form.setRowVisible(field, shown)
+        self.reason_label.setText(self.translator.t("reservations" if decision == "approved_b" else "reason_if_rejected"))
+        self.response_date_edit.setEnabled(self.response_received_check.isChecked())
+        self.response_bordereau_edit.setEnabled(self.response_received_check.isChecked())
+        # What has left was ordered: the date can be corrected, not removed.
+        self.order_confirmed_check.setEnabled(not (self.shipped and self.fiche_data["date_commande"]))
+        self.order_date_edit.setEnabled(self.order_confirmed_check.isChecked())
+
+    def _save(self) -> None:
+        if not self.fiche_data:
+            self.repo.update_ref_identity(
+                self.ref_id, self.code_ref_edit.text(), typed(self.ref_designation_edit, self.ref_designation), self.remarks_edit.toPlainText()
+            )
             return
-        self.response_date_edit.setEnabled(checked)
-        self.response_bordereau_edit.setEnabled(checked)
+        has_response = self.response_received_check.isChecked()
+        decision = str(self.decision_combo.currentData())
+        approved = decision in {"approved_a", "approved_b"}
+        self.repo.update_fiche_details(
+            int(self.fiche_data["id"]),
+            self.fn_edit.text(),
+            typed(self.designation_edit, self.fiche_data["designation_snap"]),
+            self.code_ref_edit.text(),
+            self.sent_date_edit.db_value(),
+            self.sent_bordereau_edit.text(),
+            qdate_to_db(self.response_date_edit.date()) if has_response else None,
+            self.response_bordereau_edit.text() if has_response else "",
+            update_order=approved and (int(self.fiche_data["stage"] or 0) >= 3 or decision != self.old_decision),
+            order_date=qdate_to_db(self.order_date_edit.date()) if self.order_confirmed_check.isChecked() else None,
+            ref_designation=typed(self.ref_designation_edit, self.ref_designation),
+            remarks=self.remarks_edit.toPlainText(),
+            revision=self.revision_combo.currentText(),
+            decision=decision,
+            reason=self.reason_edit.toPlainText(),
+            lifted_date=self.lifted_date.db_value(),
+        )
 
     def accept(self) -> None:
         try:
-            if self.row.kind == "ref":
-                self.repo.update_ref_identity(
-                    self.row.ref_id or self.row.item_id,
-                    self.code_ref_edit.text(),
-                    self.first_edit.text(),
-                    self.second_edit.text(),
-                )
-            else:
-                has_response = self.response_received_check.isChecked()
-                order_date = None
-                if self.can_edit_order and self.order_confirmed_check.isChecked():
-                    order_date = qdate_to_db(self.order_date_edit.date())
-                self.repo.update_fiche_details(
-                    self.row.fiche_id or self.row.item_id,
-                    self.first_edit.text(),
-                    self.second_edit.text(),
-                    self.code_ref_edit.text(),
-                    self.sent_date_edit.db_value(),
-                    self.sent_bordereau_edit.text(),
-                    qdate_to_db(self.response_date_edit.date()) if has_response else None,
-                    self.response_bordereau_edit.text() if has_response else "",
-                    update_order=self.can_edit_order,
-                    order_date=order_date,
-                )
+            self._save()
         except sqlite3.IntegrityError as exc:
             error_key = "duplicate_ref" if "duplicate_ref" in str(exc) else "duplicate_fn"
             QMessageBox.warning(self, self.translator.t("warning"), self.translator.t(error_key))
             return
         except ValueError as exc:
-            QMessageBox.warning(self, self.translator.t("warning"), self.translator.t(str(exc)))
+            QMessageBox.warning(self, self.translator.t("warning"), error_text(self.translator, exc))
             return
+        super().accept()
+
+
+class HistoryDialog(QDialog):
+    """One line of the history, to correct a mistake."""
+
+    def __init__(self, repo: DossierFlowRepository, translator: Translator, entry: sqlite3.Row, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.repo, self.entry = repo, entry
+        t = translator.t
+        self.setWindowTitle(t("edit_history_entry"))
+        self.resize(460, 280)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.revision_combo = QComboBox()
+        self.revision_combo.addItems([f"{value:02d}" for value in range(1, 100)])
+        select_or_add(self.revision_combo, str(entry["revision"] or "01").strip())
+        self.decision_combo = QComboBox()
+        for code in DECISION_ORDER:
+            self.decision_combo.addItem(t(f"decision_{code}"), code)
+        self.decision_combo.setCurrentIndex(self.decision_combo.findData(repo.normalize_status_code(entry["statut_old"])))
+        self.date_edit = OptionalDateField(translator)
+        self.date_edit.set_db_value(entry["date_action"])
+        self.reason_edit = note_field(entry["motif_old"] or "")
+        form.addRow(t("revision"), self.revision_combo)
+        form.addRow(t("decision"), self.decision_combo)
+        form.addRow(t("date"), self.date_edit)
+        form.addRow(t("note"), self.reason_edit)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def accept(self) -> None:
+        self.repo.update_history_entry(
+            int(self.entry["id"]),
+            self.revision_combo.currentText(),
+            str(self.decision_combo.currentData()),
+            self.date_edit.db_value(),
+            self.reason_edit.toPlainText(),
+        )
         super().accept()
 
 
@@ -910,7 +1033,13 @@ class StatusDialog(QDialog):
         self.history_table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self.history_table, 1)
 
+        self.history_table.itemDoubleClicked.connect(lambda _item: self.edit_history_entry())
+        self.history_table.itemSelectionChanged.connect(self._refresh_history_buttons)
+
         actions = QHBoxLayout()
+        self.edit_history_button = QPushButton()
+        self.edit_history_button.clicked.connect(self.edit_history_entry)
+        actions.addWidget(self.edit_history_button)
         self.delete_history_button = QPushButton()
         self.delete_history_button.clicked.connect(self.delete_history_entry)
         actions.addWidget(self.delete_history_button)
@@ -991,7 +1120,23 @@ class StatusDialog(QDialog):
                 if col_index == 0:
                     item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
                 self.history_table.setItem(row_index, col_index, item)
+                item.setToolTip(str(value))
         self.history_table.resizeColumnsToContents()
+        self._refresh_history_buttons()
+
+    def _refresh_history_buttons(self) -> None:
+        chosen = bool(self.history_table.selectionModel().selectedRows())
+        self.edit_history_button.setEnabled(chosen)
+        self.delete_history_button.setEnabled(chosen)
+
+    def edit_history_entry(self) -> None:
+        selection = self.history_table.selectionModel().selectedRows()
+        if not selection:
+            return
+        history_id = self.history_table.item(selection[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        entry = next(row for row in self.repo.fetch_history(self.fiche_id) if row["id"] == history_id)
+        if HistoryDialog(self.repo, self.translator, entry, self).exec():
+            self.refresh_history()
 
     def delete_history_entry(self) -> None:
         selection = self.history_table.selectionModel().selectedRows()
@@ -1020,6 +1165,7 @@ class StatusDialog(QDialog):
         for index, code in enumerate(["in_progress", "approved_a", "approved_b", "rejected_c"]):
             self.decision_combo.setItemText(index, self.translator.t(f"decision_{code}"))
         self.history_title.setText(self.translator.t("history"))
+        self.edit_history_button.setText(self.translator.t("edit_history_entry"))
         self.delete_history_button.setText(self.translator.t("delete_history_entry"))
         self.history_table.setHorizontalHeaderLabels(["Rev", self.translator.t("decision"), self.translator.t("sent_date"), self.translator.t("note")])
         self._update_visibility()
@@ -2109,7 +2255,7 @@ class MainWindow(QMainWindow):
             stats_layout.setColumnStretch(index, 1)
         root.addWidget(stats_host)
 
-        splitter = QSplitter()
+        splitter = self.splitter = QSplitter()
         splitter.setOrientation(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(1)
         root.addWidget(splitter, 1)
@@ -2216,6 +2362,7 @@ class MainWindow(QMainWindow):
             table = DataTable()
             table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             table.customContextMenuRequested.connect(lambda pos, key=tab_id: self.show_context_menu(key, pos))
+            table.note_clicked.connect(self.show_note)
             table.row_double_clicked.connect(lambda _item_id, key=tab_id: self.handle_row_double_click(key))
             table.itemSelectionChanged.connect(self._refresh_row_buttons)
             self.tables[tab_id] = table
@@ -2263,6 +2410,9 @@ class MainWindow(QMainWindow):
             "bordereau": QLabel(),
         }
         self.available_ref_combo = QComboBox()
+        # Not the width of the longest article: Qt measures it again when the colours change.
+        self.available_ref_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.available_ref_combo.setMinimumContentsLength(8)
         self.available_ref_combo.currentIndexChanged.connect(self.on_ref_selection_changed)
         self.fn_combo = QComboBox()
         self.fn_combo.setEditable(True)
@@ -2388,6 +2538,7 @@ class MainWindow(QMainWindow):
 
     def choose_palette(self, name: str) -> None:
         """At once, and for the next times. What is being typed stays."""
+        sizes = self.splitter.sizes()
         palettes.MANAGER.choose(name)
         self.palette_actions[name].setChecked(True)
         self.setStyleSheet(app_stylesheet())
@@ -2396,6 +2547,8 @@ class MainWindow(QMainWindow):
         self._refresh_projects()
         for table in self.tables.values():
             table.paint_again()
+        self.splitter.setSizes(sizes)
+        self.tabs_widget.tabBar()._schedule_navigation_button_refresh()
 
     def _open_project_database(self) -> DossierFlowRepository:
         """The database of the last project; the main one when it cannot be opened."""
@@ -2695,6 +2848,7 @@ class MainWindow(QMainWindow):
         enabled = bool(status.get("enabled"))
         device = str(status.get("device_id") or "")
         self.telemetry_button.setProperty("accent", enabled)
+        self._set_icon(self.telemetry_button, "telemetry", enabled)
         self.telemetry_button.setText(self.t("telemetry_button_on") if enabled else self.t("telemetry_button_off"))
         tooltip_key = "telemetry_tooltip_on" if enabled else "telemetry_tooltip_off"
         self.telemetry_button.setToolTip(self.t(tooltip_key, device_id=device))
@@ -3078,6 +3232,18 @@ class MainWindow(QMainWindow):
         dialog = OrderDialog(self.repo, self.translator, fiche_id, self)
         if dialog.exec():
             self.refresh_all()
+
+    def show_note(self, column: str, row: DashboardRow) -> None:
+        """The whole remark; its button opens the window where it can be changed."""
+        fiche_id = row.fiche_id or row.item_id
+        if column == "remark":
+            text, change = self.repo.shipment_notes(fiche_id), lambda: self.open_logistics_dialog(fiche_id)
+        else:
+            source = self.repo.get_ref(row.ref_id or row.item_id) if column == "remarks" else self.repo.get_fiche(fiche_id)
+            text, change = str(source["remarques" if column == "remarks" else "motif"] or ""), lambda: self.open_edit_dialog(row)
+        subject = " - ".join(value for value in row.values[:3 if row.kind == "fiche" else 2] if value)
+        if NoteDialog(self.translator, self.t(column), subject, text, self).exec():
+            change()
 
     def open_edit_dialog(self, row: DashboardRow) -> None:
         try:

@@ -245,7 +245,7 @@ class EditDialogTests(unittest.TestCase):
 
         self.assertEqual(dialog.code_ref_edit.text(), "ART-001")
         dialog.code_ref_edit.setText("ART-001-B")
-        dialog.first_edit.setText("Article modifie")
+        dialog.ref_designation_edit.setText("Article modifie")
         dialog.accept()
 
         ref = self.repo.get_ref(ref_id)
@@ -260,8 +260,8 @@ class EditDialogTests(unittest.TestCase):
 
         self.assertEqual(dialog.code_ref_edit.text(), "ART-002")
         dialog.code_ref_edit.setText("ART-002-B")
-        dialog.first_edit.setText("FN-002-B")
-        dialog.second_edit.setText("Article fiche modifie")
+        dialog.fn_edit.setText("FN-002-B")
+        dialog.designation_edit.setText("Article fiche modifie")
         dialog.accept()
 
         ref = self.repo.get_ref(ref_id)

@@ -656,11 +656,15 @@ class DossierFlowRepository:
         remarks = coalesce_text(remarks)
         if not code_ref or not designation:
             raise ValueError("missing_ref_fields")
+        self.cur.execute("SELECT code_ref FROM ref WHERE id=?", (int(ref_id),))
+        current = self.cur.fetchone()
+        # A code that was already there twice, such as N/A, does not prevent the correction of the rest.
+        same_code = bool(current) and coalesce_text(current["code_ref"]).upper() == code_ref.upper()
         self.cur.execute(
             "SELECT id FROM ref WHERE UPPER(TRIM(code_ref)) = UPPER(TRIM(?)) AND id <> ? LIMIT 1",
             (code_ref, int(ref_id)),
         )
-        if self.cur.fetchone():
+        if self.cur.fetchone() and not same_code:
             raise sqlite3.IntegrityError("duplicate_ref")
         self.cur.execute(
             "UPDATE ref SET code_ref=?, designation=?, remarques=? WHERE id=?",
@@ -885,24 +889,68 @@ class DossierFlowRepository:
         *,
         update_order: bool = False,
         order_date: str | None = None,
+        ref_designation: str | None = None,
+        remarks: str | None = None,
+        revision: str | None = None,
+        decision: str | None = None,
+        reason: str = "",
+        lifted_date: str | None = None,
     ) -> None:
+        """Correct what was typed wrongly, without a line in the history. What is None stays as it is.
+
+        With a decision, reason holds the reason of a rejection or the reservations of an approval B.
+        """
         fn_code = coalesce_text(fn_code)
         designation_snap = coalesce_text(designation_snap)
         code_ref = coalesce_text(code_ref)
         ref_bordereau = coalesce_text(ref_bordereau)
         ref_bordereau_retour = coalesce_text(ref_bordereau_retour)
-        if not fn_code or not designation_snap:
-            raise ValueError("missing_fiche_fields")
-        if not code_ref:
-            raise ValueError("missing_ref_fields")
-
-        self.cur.execute("SELECT ref_id, stage FROM fiches WHERE id=?", (int(fiche_id),))
+        self.cur.execute("SELECT * FROM fiches WHERE id=?", (int(fiche_id),))
         current = self.cur.fetchone()
         if not current or current["ref_id"] is None:
             raise ValueError("missing_fiche_fields")
         current_ref_id = int(current["ref_id"])
-        current_stage = int(current["stage"] or 0)
-        if update_order and current_stage != 3:
+        # What was already empty, or there twice (the code N/A), does not prevent the correction of the rest.
+        old_code = coalesce_text((self.get_ref(current_ref_id) or {"code_ref": ""})["code_ref"])
+        same_code, same_fn = code_ref.upper() == old_code.upper(), fn_code.upper() == coalesce_text(current["fn_code"]).upper()
+        if (not fn_code and not same_fn) or (not designation_snap and coalesce_text(current["designation_snap"])):
+            raise ValueError("missing_fiche_fields")
+        if not code_ref and not same_code:
+            raise ValueError("missing_ref_fields")
+        new_stage = int(current["stage"] or 0)
+        if ref_designation is not None and not coalesce_text(ref_designation):
+            raise ValueError("missing_ref_fields")
+
+        old_revision = coalesce_text(current["revision"]) or "01"
+        new_revision = coalesce_text(revision) or old_revision
+        if new_revision != old_revision:
+            self.cur.execute(
+                "SELECT 1 FROM fiches WHERE ref_id=? AND id<>? AND TRIM(revision)=? LIMIT 1", (current_ref_id, int(fiche_id), new_revision)
+            )
+            if self.cur.fetchone():
+                raise ValueError("revision_taken")
+
+        old_decision = self.normalize_status_code(current["statut"])
+        new_decision = decision or old_decision
+        decision_changed = new_decision != old_decision
+        new_reason = coalesce_text(current["motif"])
+        if new_decision in {"rejected_c", "approved_b"} and decision is not None:
+            new_reason = coalesce_text(reason)
+        if decision_changed:
+            self.cur.execute("SELECT 1 FROM fiches WHERE ref_id=? AND id>? LIMIT 1", (current_ref_id, int(fiche_id)))
+            if self.cur.fetchone():
+                raise ValueError("newer_submission_exists")
+            approved = new_decision in {"approved_a", "approved_b"}
+            if self._shipment_count(fiche_id):
+                if not approved:
+                    raise ValueError("fiche_has_shipments")
+            else:
+                new_stage = 3 if approved else 2 if new_decision == "rejected_c" else 1
+            if new_decision == "rejected_c" and not new_reason:
+                raise ValueError("invalid_form")
+            if new_decision in {"in_progress", "approved_a"}:
+                new_reason = ""
+        if update_order and new_stage < 3:
             raise ValueError("invalid_order_state")
 
         self.cur.execute(
@@ -911,14 +959,14 @@ class DossierFlowRepository:
         )
         for row in self.cur.fetchall():
             other_ref_id = int(row["ref_id"]) if row["ref_id"] is not None else None
-            if other_ref_id != current_ref_id:
+            if other_ref_id != current_ref_id and not same_fn:
                 raise sqlite3.IntegrityError("duplicate_fn")
 
         self.cur.execute(
             "SELECT id FROM ref WHERE UPPER(TRIM(code_ref)) = UPPER(TRIM(?)) AND id <> ? LIMIT 1",
             (code_ref, current_ref_id),
         )
-        if self.cur.fetchone():
+        if self.cur.fetchone() and not same_code:
             raise sqlite3.IntegrityError("duplicate_ref")
 
         assignments = [
@@ -937,13 +985,44 @@ class DossierFlowRepository:
             date_retour,
             ref_bordereau_retour,
         ]
-        if update_order:
+        if revision is not None:
+            assignments.append("revision=?")
+            values.append(new_revision)
+        if decision is not None:
+            assignments += ["motif=?", "date_levee=?"]
+            values += [new_reason, lifted_date if new_decision == "approved_b" else None]
+        if decision_changed:
+            assignments += ["statut=?", "stage=?"]
+            values += [new_decision, new_stage]
+        if update_order or (decision_changed and new_stage < 3):
             assignments.append("date_commande=?")
-            values.append(order_date)
+            values.append(order_date if update_order else None)
         values.append(int(fiche_id))
 
         try:
-            self.cur.execute("UPDATE ref SET code_ref=? WHERE id=?", (code_ref, current_ref_id))
+            self.cur.execute(
+                "UPDATE ref SET code_ref=?, designation=COALESCE(?, designation), remarques=COALESCE(?, remarques) WHERE id=?",
+                (
+                    code_ref,
+                    None if ref_designation is None else coalesce_text(ref_designation),
+                    None if remarks is None else coalesce_text(remarks),
+                    current_ref_id,
+                ),
+            )
+            # The next submission keeps a copy of this one in its history: the correction goes there too.
+            self.cur.execute(
+                """
+                UPDATE history_log
+                SET revision=?, motif_old=?, date_retour_old=?,
+                    date_action=CASE WHEN date_action=date_retour_old AND ? IS NOT NULL THEN ? ELSE date_action END
+                WHERE fiche_id IN (SELECT id FROM fiches WHERE ref_id=? AND id>?)
+                  AND revision=? AND COALESCE(motif_old, '')=? AND COALESCE(date_retour_old, '')=?
+                """,
+                (
+                    new_revision, new_reason, date_retour, date_retour, date_retour, current_ref_id, int(fiche_id),
+                    old_revision, current["motif"] or "", current["date_retour"] or "",
+                ),
+            )
             self.cur.execute(
                 f"UPDATE fiches SET {', '.join(assignments)} WHERE id=?",
                 tuple(values),
@@ -1131,6 +1210,23 @@ class DossierFlowRepository:
             (fiche_id,),
         )
         return self.cur.fetchall()
+
+    def update_history_entry(self, history_id: int, revision: str, decision: str, date_action: str | None, reason: str) -> None:
+        self.cur.execute(
+            """
+            UPDATE history_log
+            SET revision=?, statut_old=?, motif_old=?, date_action=?,
+                date_retour_old=CASE WHEN date_retour_old=date_action THEN ? ELSE date_retour_old END
+            WHERE id=?
+            """,
+            (coalesce_text(revision) or "01", decision, coalesce_text(reason), date_action, date_action, int(history_id)),
+        )
+        self.conn.commit()
+
+    def shipment_notes(self, fiche_id: int) -> str:
+        """Every remark of the containers, whole, each after its container."""
+        rows = [row for row in self.fetch_shipments(fiche_id) if coalesce_text(row["note"])]
+        return "\n\n".join(f"{coalesce_text(row['container_num']) or '-'}\n{coalesce_text(row['note'])}" for row in reversed(rows))
 
     def delete_history_entry(self, history_id: int) -> None:
         self.cur.execute("DELETE FROM history_log WHERE id=?", (history_id,))

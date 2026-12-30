@@ -87,6 +87,8 @@ function Build-Program([string]$Exe) {
     (Join-Path $ProjectRoot 'OudexDossierFlow.ico')  = '.'
     (Join-Path $ProjectRoot 'assets\chevron.png')    = 'assets'
     (Join-Path $ProjectRoot 'assets\chevron_dark.png') = 'assets'
+    (Join-Path $ProjectRoot 'assets\check_light.png') = 'assets'
+    (Join-Path $ProjectRoot 'assets\check_dark.png') = 'assets'
     (Join-Path $ProjectRoot 'assets\logo.png')       = 'assets'
     (Join-Path $ProjectRoot 'assets\mark.png')       = 'assets'
     (Join-Path $ProjectRoot 'LICENSE.txt')           = '.'

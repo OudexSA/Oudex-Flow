@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 — 2026-12-30
+
+- A click on a remark, a reason or reservations opens a window with the whole text, and a button to change it.
+- *Edit* now opens everything that was typed about an article and its file, also from *All articles*: remarks, revision, dates, dispatch references, decision, reason, reservations and order. The date of an order can also be corrected after the departure of the containers.
+- A line of the history can be corrected, not only deleted.
+- Check boxes have a visible frame.
+- Corrected: an article whose code is there twice, such as *N/A*, could not be changed at all.
+- Corrected: after a change of colours, the form took the width of the longest article name and pushed the rest out of the window.
+- Corrected: the icon of the tracking button could not be seen while tracking is on.
+
 ## 1.3.0 — 2026-12-30
 
 - The colours of the interface can be chosen in the menu *Settings*, *Interface colours*: *Panda night* (the colours of 1.2, still the default), *Watermelon rind*, *Morning* (light) and *Classic* (the blue of the first versions). The change is immediate and is kept. The Excel and Word files do not change.

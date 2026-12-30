@@ -7,6 +7,7 @@ assets/icon.png          guides
 assets/logo.png          Excel and Word files
 assets/mark.png          inside the windows, with a light edge: they are dark, and so are the ears
 assets/chevron.png       arrow of the lists; assets/chevron_dark.png with the light colours
+assets/check_*.png        tick of the check boxes
 docs/banner.svg          README; docs/social-preview.png is for the settings of the repository on GitHub
 """
 from __future__ import annotations
@@ -103,6 +104,18 @@ def chevron(colour: str) -> QImage:
     return image
 
 
+def check(colour: str) -> QImage:
+    """The tick of the check boxes."""
+    image = QImage(48, 48, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(colour), 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawPolyline([QPoint(10, 25), QPoint(20, 35), QPoint(38, 14)])
+    painter.end()
+    return image
+
+
 def png(image: QImage) -> bytes:
     data = QByteArray()
     buffer = QBuffer(data)
@@ -123,6 +136,8 @@ def main() -> int:
     (ROOT / "assets" / "icon.png").write_bytes(png(render(512)))
     (ROOT / "assets" / "chevron.png").write_bytes(png(chevron("#E0D6C8")))
     (ROOT / "assets" / "chevron_dark.png").write_bytes(png(chevron("#4A443D")))   # for the light colours
+    (ROOT / "assets" / "check_light.png").write_bytes(png(check("#FFFFFF")))
+    (ROOT / "assets" / "check_dark.png").write_bytes(png(check("#1C1A18")))
     logo = render(160)
     logo.setDotsPerMeterX(round(160 / 0.0095))   # Excel prints it at its own size: 9.5 mm
     logo.setDotsPerMeterY(round(160 / 0.0095))

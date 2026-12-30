@@ -72,6 +72,8 @@ Current important rule:
 
 - Every operational fiche tab must include `code_ref` / `Code article` as the first column, not only `Tous les articles`.
 - `EditDialog` must display and allow editing `Code article` for both reference rows and fiche rows.
+- `EditDialog` corrects everything that was typed, without a line in the history; `StatusDialog` records a real step. Rules are in `update_fiche_details()`: only what changed is checked (codes such as `N/A` exist twice), a decision cannot change after a newer submission, nor leave the approval when there are containers.
+- A click on a column of `NOTE_COLUMNS` opens `NoteDialog` with the whole text.
 - A fiche inherits its article code from the linked `ref` row; editing it from a fiche updates that linked reference instead of storing a conflicting duplicate value on the fiche.
 - Article codes are unique case-insensitively. Repository methods must reject duplicates before saving.
 - The Modify dialog for a fiche edits the complete workflow metadata: sent date, dispatch bordereau, response date, response bordereau, and order confirmation/date when the fiche is at stage 3.

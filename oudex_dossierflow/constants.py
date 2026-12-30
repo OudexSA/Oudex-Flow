@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_TITLE = "Oudex Flow"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 # The numbers started again from 1.0.0 after 4.5.2. Programs 4.x only accept a higher number, so each version
 # is also offered to them under this one, which never changes. Do not use 4.0 to 4.5 again.
 BRIDGE_VERSION = "4.5.3"
@@ -333,6 +333,31 @@ QMenu::item:selected {
 QCheckBox,
 QRadioButton {
     color: @muted@;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    background: @field@;
+    border: 1px solid @muted@;
+    border-radius: 4px;
+}
+QCheckBox::indicator:hover {
+    border-color: @edge@;
+}
+QCheckBox::indicator:checked {
+    background: @accent@;
+    border-color: @edge@;
+    image: url("@ASSETS@/@check@");
+}
+QCheckBox::indicator:disabled {
+    border-color: @off@;
+}
+QCheckBox::indicator:checked:disabled {
+    background: @off@;
+}
+QScrollArea {
+    background: transparent;
+    border: none;
 }
 QMenuBar {
     background: @window@;

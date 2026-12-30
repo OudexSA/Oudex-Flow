@@ -61,6 +61,7 @@ class Palette:
     on_accent: str
     edge: str
     chevron: str          # the picture of the arrow of the lists
+    check: str            # the tick, on the colour of the main buttons
 
 
 NIGHT = Palette(
@@ -70,7 +71,7 @@ NIGHT = Palette(
     danger_back="#5B2B2B", veil="#FFFFFF",
     text="#FAF7F2", tab_over="#F5EFE6", menu="#EFE8DD", muted="#BFB6AA", soft="#B0A79B", tab_text="#DDD4C8", head="#E0D6C8", off="#8C857B", icon_off="#787168", link="#EBDCC3",
     on_selected="#FFFFFF", danger="#F87171", warning="#FBBF24",
-    accent="#EFE4D2", accent_hover="#FFF8EC", accent_pressed="#D9CBB4", on_accent="#1C1A18", edge="#EFE4D2", chevron="chevron.png",
+    accent="#EFE4D2", accent_hover="#FFF8EC", accent_pressed="#D9CBB4", on_accent="#1C1A18", edge="#EFE4D2", chevron="chevron.png", check="check_dark.png",
 )
 RIND = Palette(
     window="#0E1F16", card="#13291D", card_on="#214230", field="#0A1810", row="#183224", tip="#08160E",
@@ -79,7 +80,7 @@ RIND = Palette(
     danger_back="#5B2733", veil="#FFFFFF",
     text="#F5ECDF", tab_over="#F5ECDF", menu="#E6EADC", muted="#A9B8A6", soft="#A9B8A6", tab_text="#D3DECF", head="#D3DECF", off="#7C8F7F", icon_off="#64786A", link="#EBCF9F",
     on_selected="#FFFFFF", danger="#F5A3AA", warning="#ECC76E",
-    accent="#1F7A41", accent_hover="#23693D", accent_pressed="#155C30", on_accent="#FFFFFF", edge="#8BD09A", chevron="chevron.png",
+    accent="#1F7A41", accent_hover="#23693D", accent_pressed="#155C30", on_accent="#FFFFFF", edge="#8BD09A", chevron="chevron.png", check="check_light.png",
 )
 MORNING = Palette(
     window="#F5EFE4", card="#FEFBF6", card_on="#F1E5D2", field="#FFFFFF", row="#F7F0E4", tip="#FFFFFF",
@@ -88,7 +89,7 @@ MORNING = Palette(
     danger_back="#F9DADA", veil="#000000",
     text="#1F1D1B", tab_over="#1F1D1B", menu="#2A2724", muted="#625A50", soft="#625A50", tab_text="#4A443D", head="#4A443D", off="#968C7F", icon_off="#B3A99B", link="#76562F",
     on_selected="#1F1D1B", danger="#B02A2A", warning="#7D4E00",
-    accent="#7D5F3A", accent_hover="#6B5030", accent_pressed="#584127", on_accent="#FFFFFF", edge="#7D5F3A", chevron="chevron_dark.png",
+    accent="#7D5F3A", accent_hover="#6B5030", accent_pressed="#584127", on_accent="#FFFFFF", edge="#7D5F3A", chevron="chevron_dark.png", check="check_light.png",
 )
 CLASSIC = Palette(   # until Oudex Flow 1.1
     window="#1A2740", card="#1A2540", card_on="#22335A", field="#16233A", row="#1E2B47", tip="#0F1A2E",
@@ -97,7 +98,7 @@ CLASSIC = Palette(   # until Oudex Flow 1.1
     danger_back="#5B2733", veil="#FFFFFF",
     text="#F3F6FB", tab_over="#F3F6FB", menu="#DCE7F5", muted="#A7B4C8", soft="#9AAAC0", tab_text="#C9D5E8", head="#C7D5EA", off="#71819A", icon_off="#64748B", link="#8FB3FF",
     on_selected="#FFFFFF", danger="#F87171", warning="#FBBF24",
-    accent="#0F6CBD", accent_hover="#115EA3", accent_pressed="#0E538F", on_accent="#FFFFFF", edge="#0F6CBD", chevron="chevron.png",
+    accent="#0F6CBD", accent_hover="#115EA3", accent_pressed="#0E538F", on_accent="#FFFFFF", edge="#0F6CBD", chevron="chevron.png", check="check_light.png",
 )
 PALETTES = {"night": NIGHT, "rind": RIND, "morning": MORNING, "classic": CLASSIC}   # as in the menu; the first is the default
 DEFAULT = "night"

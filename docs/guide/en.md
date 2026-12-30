@@ -68,6 +68,8 @@ A new version is installed over the old one: the data stay in place.
 (6) Search in every tab at once
 (7) One tab per status, with its number of rows
 
+> tip: Click a remark, a reason or reservations to read the whole text in a window. Its button [[edit]] opens the place where it can be changed.
+
 > tip: The buttons (5) are also in the menu of the right mouse button. A double click on a row opens the most useful window for its status.
 
 ## Several projects
@@ -178,7 +180,12 @@ The file goes to [[tab_ordered]]. To cancel an order recorded by mistake, tick [
 
 ## Correct or delete
 
-[[edit]] opens every field of the selected row. A change of the article code applies to the catalog and to all its files.
+[[edit]] opens everything that was typed about the article and its file: codes, designations, remarks, revision, dates, dispatch references, decision, reason, reservations and order. In [[tab_all_articles]], it is the last submission. A change of the article code applies to the catalog and to all its files.
+
+- A line of the history: select the file, click [[process]], choose the line, then [[edit_history_entry]].
+- A container: click [[logistics]], choose it, correct it, then [[update_shipment]].
+
+> note: These corrections add no line to the history. For a real answer or a new revision, use [[process]].
 
 [[delete]] removes the selected rows, after a confirmation. An article is deleted with its files, their history and their containers. A backup is made first: {ref:data}.
 

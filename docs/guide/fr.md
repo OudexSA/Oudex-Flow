@@ -68,6 +68,8 @@ Une nouvelle version s’installe par-dessus l’ancienne : les données restent
 (6) Recherche dans tous les onglets à la fois
 (7) Un onglet par état, avec son nombre de lignes
 
+> tip: Cliquez sur une remarque, un motif ou des réserves pour lire tout le texte dans une fenêtre. Son bouton [[edit]] ouvre l’endroit où le modifier.
+
 > tip: Les boutons (5) sont aussi dans le menu du clic droit. Un double-clic sur une ligne ouvre la fenêtre la plus utile pour son état.
 
 ## Plusieurs projets
@@ -178,7 +180,12 @@ Le dossier passe dans [[tab_ordered]]. Pour annuler une commande saisie par erre
 
 ## Corriger ou supprimer
 
-[[edit]] ouvre tous les champs de la ligne sélectionnée. Un changement du code article s’applique au catalogue et à tous ses dossiers.
+[[edit]] ouvre tout ce qui a été saisi sur l’article et son dossier : codes, désignations, remarques, révision, dates, bordereaux, décision, motif, réserves et commande. Dans [[tab_all_articles]], il s’agit de la dernière soumission. Un changement du code article s’applique au catalogue et à tous ses dossiers.
+
+- Une ligne de l’historique : sélectionnez le dossier, cliquez sur [[process]], choisissez la ligne, puis [[edit_history_entry]].
+- Un conteneur : cliquez sur [[logistics]], choisissez-le, corrigez-le, puis [[update_shipment]].
+
+> note: Ces corrections n’ajoutent aucune ligne à l’historique. Pour une vraie réponse ou une nouvelle révision, utilisez [[process]].
 
 [[delete]] retire les lignes sélectionnées, après confirmation. Un article est supprimé avec ses dossiers, leur historique et leurs conteneurs. Une sauvegarde est faite avant : {ref:data}.
 

@@ -12,6 +12,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import shiboken6
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel
 
 from oudex_dossierflow import palettes, ui
@@ -71,7 +72,7 @@ class PaletteTests(unittest.TestCase):
             style = ui.app_stylesheet()
             self.assertIn(colours.window, style)
             self.assertNotIn("@", style)
-            self.assertTrue(all(re.fullmatch("#[0-9A-F]{6}", getattr(colours, field.name)) for field in fields(colours) if field.name != "chevron"))
+            self.assertTrue(all(re.fullmatch("#[0-9A-F]{6}", getattr(colours, field.name)) for field in fields(colours) if field.name not in {"chevron", "check"}))
             for strings in (AR_STRINGS, EN_STRINGS, FR_STRINGS):
                 self.assertIn(f"palette_{name}", strings)
             for picture in re.findall(r"url\(\"?([^)\"]+)", style):
@@ -85,9 +86,21 @@ class PaletteTests(unittest.TestCase):
             window = ui.MainWindow()
             self.addCleanup(shiboken6.delete, window)
             self.addCleanup(lambda: window.repo.close())
+            window.repo.save_ref("1", "A very long name of an article " * 8)
+            window.repo.save_ref("2", "Short")
+            window.apply_language()
+            window.resize(1366, 760)
+            window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            self.app.processEvents()
+            places = window.splitter.sizes()
             window.ref_code_edit.setText("FN-1")
             for name in ("rind", "morning", "classic", "night"):
                 window.palette_actions[name].trigger()
+                self.app.processEvents()
+                self.assertEqual((1366, 760), (window.width(), window.height()))
+                self.assertLessEqual(window.minimumSizeHint().width(), 1366)
+                self.assertEqual(places, window.splitter.sizes())
                 colours = palettes.PALETTES[name]
                 self.assertEqual(name, palettes.PaletteManager().name)   # what the next start reads
                 self.assertEqual([name], [key for key, action in window.palette_actions.items() if action.isChecked()])
@@ -95,6 +108,18 @@ class PaletteTests(unittest.TestCase):
                 self.assertIn(colours.link, window.project_button.styleSheet())
                 self.assertTrue(all(colours.card in card.styleSheet() for card in window.stat_cards.values()))
                 self.assertEqual("FN-1", window.ref_code_edit.text())
+
+    def test_icons_of_the_main_buttons_can_be_seen(self) -> None:
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        nothing = {name: lambda _self: None for name in ("ask_first_project", "run_daily_backup", "check_drive_updates_on_startup", "start_device_telemetry")}
+        with patch.object(ui, "get_db_path", lambda: str(Path(folder.name) / "test.db")), patch.multiple(ui.MainWindow, **nothing):
+            window = ui.MainWindow()
+            self.addCleanup(shiboken6.delete, window)
+            self.addCleanup(lambda: window.repo.close())
+            for enabled in (True, False):
+                window.refresh_telemetry_button({"enabled": enabled})
+                self.assertEqual(("telemetry", enabled), window._icons[window.telemetry_button])
 
     def test_a_deleted_widget_is_forgotten(self) -> None:
         label = QLabel()
